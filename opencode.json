@@ -1,0 +1,26 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "cloudru": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Cloud.ru Foundation Models",
+      "options": {
+        "baseURL": "https://foundation-models.api.cloud.ru/v1",
+        "apiKey": "Your API KEY here"
+      },
+      "models": {
+        "GigaChat/GigaChat-4-708B-A41": {
+          "name": "GigaChat-4-708B-A41",
+          "capabilities": { "tools": true },
+          "limit": { "context": 262144, "output": 16384 }
+        },
+        "ai-sage/GigaChat3.5-432B-A28B": {
+          "name": "GigaChat 3.5 432B",
+          "capabilities": { "tools": true },
+          "limit": { "context": 262144, "output": 16384 }
+        }
+      }
+    }
+  },
+  "model": "cloudru/GigaChat/GigaChat-4-708B-A41"
+}
