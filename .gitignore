@@ -45,3 +45,4 @@ Thumbs.db
 *.swp
 *.bakscripts/extract_gigachat_pdf.py
 scripts/instrument_t13.py
+scripts/extract_gigachat_pdf.py
