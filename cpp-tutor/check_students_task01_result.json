@@ -1,0 +1,80 @@
+{
+  "gpp": "C:\\Users\\lucha\\SPAI\\cpp-tutor\\dist\\compiler\\bin\\g++.exe",
+  "tests": "C:\\Users\\lucha\\SPAI\\cpp-tutor\\dist\\data\\tasks\\task_01\\public_tests.json",
+  "count": 50,
+  "rows": [
+    {
+      "file": "011.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 0,
+      "total": 50,
+      "first_fail": "вход='adac' ожидалось='0.50' получено='0'"
+    },
+    {
+      "file": "012.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 0,
+      "total": 50,
+      "first_fail": "вход='adac' ожидалось='0.50' получено='0'"
+    },
+    {
+      "file": "013.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 50,
+      "total": 50,
+      "first_fail": ""
+    },
+    {
+      "file": "014.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 50,
+      "total": 50,
+      "first_fail": ""
+    },
+    {
+      "file": "015.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 50,
+      "total": 50,
+      "first_fail": ""
+    },
+    {
+      "file": "016.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 0,
+      "total": 50,
+      "first_fail": "вход='adac' ожидалось='0.50' получено='0'"
+    },
+    {
+      "file": "017.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 50,
+      "total": 50,
+      "first_fail": ""
+    },
+    {
+      "file": "018.txt",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 0,
+      "total": 50,
+      "first_fail": "вход='adac' ожидалось='0.50' получено=''"
+    },
+    {
+      "file": "КОНТРОЛЬ et_01.cpp",
+      "compile_ok": true,
+      "compile_err": null,
+      "ok": 50,
+      "total": 50,
+      "first_fail": ""
+    }
+  ],
+  "verdict": "ДВИЖОК+ТЕСТЫ ВАЛИДНЫ: эталон et_01 = 50/50. Программа (тест-движок) работоспособна: верно отсекает неверные решения, проходит верные."
+}
