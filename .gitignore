@@ -1,0 +1,47 @@
+# C++ Tutor — gitignore (перед первой заливкой: бинарники, артефакты, временные скрипты)
+
+# Переносимая поставка (Этап 6): пересоздаётся идемпотентно scripts/build_installer.ps1
+# (exe PyInstaller onefile, compiler-дерево целиком ~465 МБ, data рядом с exe).
+dist/
+
+# Кэш/артефакты PyInstaller (build/, *.spec) — пересоздаются сборкой.
+build/
+*.spec
+
+# Временные/артефактные файлы разработки и прогонов (не код)
+__pycache__/
+*.pyc
+*.pyo
+*.txt
+build_*.txt
+sc_o.txt,sc3o.txt,d.txt,p.txt,sc_o.txt,sc3o.txt,d_o.txt,p_o.txt
+exe_*.txt
+exe_*_out.txt
+exe_*_err.txt
+check_students_task01_result.json
+exe_task01_student_out.txt
+exe_task01_student_result.txt
+
+# Временные Python-артефакты правок/диагностики (полезны локально, не в репо)
+scripts/diag_*.py
+scripts/patch_*.py
+scripts/guard_*.py
+scripts/dedent_*.py
+scripts/normalize_*.py
+scripts/proof_*.py
+scripts/check_students_task01.py
+scripts/proof_exe_task01_student.py
+
+# Артефакт извлечения текста PDF (доказательство контракта, не код, вне dist)
+data_gigachat_pdf_extract.txt
+
+# Временные папки студенческого кода (процесс сам чистит; на всякий случай)
+cpp_tutor_*
+tmp*/
+
+# ОС/редактор
+Thumbs.db
+.DS_Store
+*.swp
+*.bakscripts/extract_gigachat_pdf.py
+scripts/instrument_t13.py

@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""core/ai_adapter.py — обработка исключений Этапа 3 (подключение ИИ-наставника).
+
+Принцип (раздел 7/9 инструкции C++ Tutor, «не выдумывай»):
+- После чтения официальной документации (PDF «GigaChat API…» в корне SPAI,
+  публикация 17.12.2026) контракт заземлён: OpenAI-совместимый интерфейс
+  Evolution Foundation Models (Cloud.ru), базовый адрес
+  https://foundation-models.api.cloud.ru/v1 + /chat/completions, авторизация
+  «Authorization: Bearer <key>», тело — model + messages + max_tokens.
+- Реального запроса НЕТ, пока студент не ввёл настройки в пункте 7 (ключ
+  getpass, только память процесса): пустой base_url → транспорта нет → запроса
+  нет, честное сообщение. Ключ в файлы/логи/.env/сборку/дочерние процессы и
+  в вывод не попадает (только mask_key).
+- Классификация сбоев — стандартная HTTP/JSON-семантика: 401/403 → авторизация,
+  429 → лимит, 5xx/нет ответа → недоступен, тайм-аут/ConnectionError → сеть,
+  не-JSON/нет полей → битый ответ (сырой текст во временный файл, без падения).
+- Ответ модели принимаем в двух формах: внутренняя {status,hint} и форма
+  OpenAI chat-completions {choices:[{message:{content}}]} (документация PDF).
+"""
+
+import json
+import os
+import tempfile
+
+try:
+    from . import http_post
+except Exception:
+    http_post = None
+
+DOCUMENTED_DEFAULTS = {
+    # Источник: PDF в корне SPAI (публикация 17.12.2026) — Этап 3 заземлён на
+    # документацию (раздел 7 инструкции C++ Tutor). Значения ПО УМОЛЧАНИЮ для
+    # пункта 7 (студент переопределяет); не выдуманы. Ключ в defaults НЕ входит.
+    "base_url": "https://foundation-models.api.cloud.ru/v1",
+    "auth_template": "Authorization: Bearer <key>",
+    "chat_path": "/chat/completions",
+    "model": "ai-sage/GigaChat3.5-432B-A28B",
+    "max_tokens": 600,
+    "models_doc": ["GigaChat-4-708B-A41", "GigaChat-4-37B-A3",
+                   "GigaChat3.5-432B-A28B (GigaChat 3.5 Ultra)",
+                   "GigaChat-3-Pro", "GigaChat3-10B-A1.8B (GigaChat Lightning)"],
+}
+
+ALLOWED_STATUS = {"compile_error", "tests_failed", "passed", "needs_review"}
+
+
+def documented_defaults():
+    """Значения по умолчанию из PDF-документации (корень SPAI). Не выдумано."""
+    return dict(DOCUMENTED_DEFAULTS)
+
+
+def documented_models_text():
+    return ", ".join(DOCUMENTED_DEFAULTS["models_doc"])
+
+
+# --- иерархия исключений Этапа 3 (понятные сообщения, без ключа) -------------
+
+class AiError(Exception):
+    """Базовый сбой подключения/ответа (показывается студенту без падения)."""
+
+
+class AiConfigError(AiError):
+    """Не настроено: пустой базовый URL/модель/ключ, нет HTTP-слоя, нет сети
+    в принципе. Объясняет, что ввести в пункте 7 (раздел 7)."""
+
+
+class AiNetworkError(AiError):
+    """Нет интернета, тайм-аут, соединение сброшено (раздел 5, критерий 9)."""
+
+
+class AiAuthError(AiError):
+    """401/403: неверный ключ/проект/авторизация (не печатаем значение ключа)."""
+
+
+class AiLimitError(AiError):
+    """429/лимит расходов/квоты — у провайдера, не у программы."""
+
+
+class AiUnavailableError(AiError):
+    """5xx, модель не найдена/отозвана, пустой ответ от шлюза."""
+
+
+class AiBadResponseError(AiError):
+    """Ответ не JSON или нет обязательного поля status/choices (раздел 9):
+    сохраняем сырой текст ответа во временный файл, программу не роняем."""
+
+
+class AiSafetyRefusal(AiError):
+    """Модель вернула отказ/политику вместо ответа (сырой текст сохраняем)."""
+
+
+def mask_key(key):
+    """Не печатать ключ: только «задан/не задан» и длина (раздел 7 п. 3)."""
+    if not key:
+        return "не задан"
+    return "задан (в памяти процесса, длина %d символов)" % len(key)
+
+
+def validate_settings(settings):
+    """Проверить, что введено минимально необходимое (значения из пункта 7
+    меню; значения по умолчанию — из PDF-документации корня SPAI, не выдуманы).
+
+    Формат URL/заголовка не проверяем содержательно (раздел 7) — только
+    непустоту и http(s):// для URL. Ключ обязателен для реального запроса.
+    Возвращает (ok, сообщение).
+    """
+    st = settings or {}
+    missing = []
+    if not (st.get("base_url") or "").strip():
+        missing.append("базовый URL API (пункт 7; по умолчанию из документации: "
+                       "https://foundation-models.api.cloud.ru/v1)")
+    if not (st.get("model") or "").strip():
+        missing.append("название модели (пункт 7; пример из каталога PDF: "
+                       "ai-sage/GigaChat3.5-432B-A28B)")
+    if not (st.get("api_key") or "").strip():
+        missing.append("API-ключ (пункт 7: ввод скрытый, в памяти процесса)")
+    if missing:
+        return False, "Подключение не настроено: " + "; ".join(missing) + "."
+    if not ((st.get("base_url") or "").startswith("http://") or (st.get("base_url") or "").startswith("https://")):
+        return False, "Базовый URL должен начинаться с http:// или https:// (введите в пункте 7)."
+    return True, "Настройки заполнены (URL/модель/ключ заданы)."
+
+
+def make_http_transport(settings):
+    """Внедряемый реальный транспорт (Этап 3, stdlib urllib, http_post.py).
+
+    Возвращает callable (base_url_passed, payload, timeout_sec) для safe_send
+    либо None, если контракт не введён (пустой base_url) — тогда запроса нет и
+    честное сообщение. Замыкание держит settings (в т.ч. api_key и
+    auth_template с подставленным <key>) в памяти процесса; в env не кладётся.
+    """
+    if not settings or not (settings.get("base_url") or "").strip():
+        return None
+    try:
+        from .http_post import make_http_post
+    except Exception:
+        return None
+    return make_http_post(settings)
+
+
+def build_facts(task_text, code, compile_out, tests_summary):
+    """Что передаём модели как ФАКТЫ (раздел 9): условие, код студенческий,
+    реальный вывод компиляции, сводка тестов. Никакого ключа в payload.
+    """
+    return {"task": (task_text or "")[:4000],
+            "student_code": (code or "")[:20000],
+            "compile": {"ok": bool(compile_out and compile_out.get("ok")),
+                        "stderr": (compile_out.get("stderr") or "")[:4000]},
+            "tests": tests_summary or [],
+    }
+
+
+def build_request_body(settings, facts):
+    """Тело запроса провайдеру — форма OpenAI Chat Completions, заземлённая
+    документацией (PDF корня SPAI, 17.12.2026): model + messages + max_tokens;
+    POST <base_url>/chat/completions (путь добавляет http_post.build_request).
+    Ключа в теле НЕТ (только заголовок авторизации из памяти процесса).
+    """
+    model = (settings.get("model") or DOCUMENTED_DEFAULTS["model"] or "").strip()
+    max_toks = int(settings.get("max_tokens") or DOCUMENTED_DEFAULTS["max_tokens"] or 600)
+    system = ("Ты — локальный наставник по C++ у студента. Ниже — ФАКТЫ "
+              "(условие задачи, код студента, вывод компиляции, результат "
+              "открытых тестов). По ним дай короткую подсказку (не решение "
+              "целиком) в 1-6 предложениях. В конце верни строго JSON одной "
+              "строкой: {\"status\": \"passed\"|\"needs_review\"|\"compile_error\""
+              "|\"tests_failed\", \"hint\": \"текст подсказки\"}. Статус: "
+              "compile_error если компиляция не удалась; tests_failed если есть "
+              "проваленные тесты и компиляция ОК; passed если всё зелёное; "
+              "иначе needs_review.")
+    facts_text = ("Задача: %s\n\nКод студента (первые 20000 знаков):\n%s\n\n"
+                  "Компиляция: ok=%s\n%s\n\nОткрытые тесты: %s"
+                  % (facts.get("task") or "", facts.get("student_code") or "",
+                     facts.get("compile", {}).get("ok"),
+                     (facts.get("compile", {}).get("stderr") or "")[:4000],
+                     facts.get("tests") or []))
+    user = ("Факты выше. Дай короткую подсказку по делу и в конце — JSON со "
+            "status и hint (одной строкой).")
+    return {"model": model,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": facts_text + "\n\n" + user}],
+            "max_tokens": max_toks}
+
+
+# Обратная совместимость вызовов: старое имя = факты.
+build_payload = build_facts
+
+
+def save_raw_to_temp(text):
+    """Сохранить сырой ответ модели (битый JSON/отказ) во временный файл.
+
+    Возвращает путь к файлу или None (не роняем: OSError глотаем).
+    """
+    try:
+        fd, path = tempfile.mkstemp(prefix="cpp_tutor_ai_raw_", suffix=".txt",
+                                    dir=tempfile.gettempdir())
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as f:
+            f.write(text or "")
+        return path
+    except OSError:
+        return None
+
+
+def _classify_http(result):
+    """Классификация стандартного HTTP-ответа (коды общие, не провайдерные)."""
+    try:
+        status = int(result.get("status_code", 0) or 0)
+    except (TypeError, ValueError):
+        status = 0
+    if status in (401, 403):
+        return AiAuthError
+    if status == 429:
+        return AiLimitError
+    if status >= 500 or status == 0:
+        return AiUnavailableError
+    return None
+
+
+def parse_and_validate(body_text):
+    """Разобрать JSON и проверить схему ответа (раздел 9). Принимает две формы:
+    внутреннюю {status, hint} и форму OpenAI chat-completions
+    {choices:[{message:{content}}]} (документация PDF). Возвращает
+    (parsed: dict|None, error: AiError|None, raw_text: str).
+    """
+    raw = body_text or ""
+    if not raw.strip():
+        return None, AiUnavailableError("Пустой ответ от API/модели."), raw
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        return None, AiBadResponseError(
+            "Ответ модели не является корректным JSON (%s). Сырой текст сохранён "
+            "во временный файл (см. путь ниже) — программа не падает." % exc), raw
+    if not isinstance(parsed, dict):
+        return None, AiBadResponseError("Ответ модели — не объект (ожидался JSON со статусом)."), raw
+    if isinstance(parsed.get("choices"), list) and parsed["choices"]:
+        content = (parsed["choices"][0].get("message") or {}).get("content") or ""
+        inner = {}
+        status = None
+        block = content
+        start = content.rfind("{")
+        if start != -1:
+            block = content[start:]
+        try:
+            inner = json.loads(block)
+        except Exception:
+            inner = {}
+        if isinstance(inner, dict):
+            status = inner.get("status")
+            hint = inner.get("hint") or ""
+        else:
+            hint = ""
+        if status not in ALLOWED_STATUS:
+            status = "needs_review"
+        if not hint:
+            hint = content
+        merged = {"status": status, "hint": hint}
+        return merged, None, raw
+    status = parsed.get("status")
+    if status not in ALLOWED_STATUS:
+        return None, AiBadResponseError(
+            "В ответе модели нет допустимого поля status (%s). Сырой текст сохранён "
+            "во временный файл — программа не падает." % (sorted(ALLOWED_STATUS))), raw
+    return parsed, None, raw
+
+
+def safe_send(settings, payload, http_post=None, timeout_sec=30):
+    """Безопасная отправка (Этап 3) с реальным транспортом из настроек (пункт 7).
+
+    http_post — внедряемая функция (тесты/selfcheck): (base_url, payload,
+    timeout_sec) -> {"status_code": int, "body_text": str} | может raise.
+    В UI (menu пункт 6/7-4) вместо неё передаётся make_http_transport(settings):
+    пустой base_url → None → запроса нет (честное сообщение); введённый контракт
+    → настоящий urllib POST на <base_url>/chat/completions (раздел 7 + PDF корня).
+    Возвращает dict: ok, parsed, error, raw_path, message (без ключа).
+    """
+    settings = settings or {}
+    ok_cfg, cfg_msg = validate_settings(settings)
+    if not ok_cfg:
+        return {"ok": False, "parsed": None, "error": AiConfigError(cfg_msg),
+                "raw_path": None, "message": cfg_msg + " Запросы к провайдеру не выполняются."}
+    if http_post is None:
+        msg = ("Запрос не выполняется: HTTP-слой не подключён (пустой контракт в "
+               "пункте 7 — базовый URL не введён). Введите настройки в пункте 7 "
+               "(документация: PDF «GigaChat API…» в корне SPAI; базовый адрес и "
+               "авторизация — из документа, не из памяти).")
+        return {"ok": False, "parsed": None, "error": AiConfigError(msg),
+                "raw_path": None, "message": msg}
+    try:
+        result = http_post(settings["base_url"], payload, timeout_sec)
+    except (TimeoutError, ConnectionError, OSError) as exc:
+        cls = AiNetworkError
+        msg = ("Сетевой сбой при обращении к API: %s. Проверьте интернет и "
+               "повторите позже." % (exc,))
+        return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
+                "message": msg}
+    except Exception as exc:
+        msg = ("Неожиданный сбой HTTP-слоя: %s. Программа не падает." % exc)
+        return {"ok": False, "parsed": None, "error": AiError(msg), "raw_path": None,
+                "message": msg}
+
+    cls = _classify_http(result)
+    if cls is AiAuthError:
+        msg = ("Ошибка авторизации (HTTP %s). Проверьте API-ключ/проект — ключ "
+               "вводится в пункте 7 (ввод скрытый), значение в логах не "
+               "показывается." % (result.get("status_code")))
+        return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
+                "message": msg}
+    if cls is AiLimitError:
+        msg = ("Лимит/квота провайдера (HTTP 429). Запросы и расходы относятся к "
+               "учётной записи студента (раздел 7 «Кто оплачивает запросы»).")
+        return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
+                "message": msg}
+    if cls is AiUnavailableError:
+        msg = ("API/модель недоступны (HTTP %s). Повторите позже; название модели "
+               "проверьте по документации провайдера." % (result.get("status_code")))
+        return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
+                "message": msg}
+
+    parsed, err, raw = parse_and_validate(result.get("body_text") or "")
+    if err is not None:
+        path = save_raw_to_temp(raw)
+        hint = "Сохранено: " + path if path else "Не удалось сохранить сырой текст."
+        msg = err.args[0] + " " + hint
+        return {"ok": False, "parsed": parsed, "error": err, "raw_path": path,
+                "message": msg}
+    return {"ok": True, "parsed": parsed, "error": None, "raw_path": None,
+            "message": "Ответ модели принят (status: %s)." % parsed.get("status")}
