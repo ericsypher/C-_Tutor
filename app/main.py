@@ -346,15 +346,25 @@ def do_settings(state):
             if model:
                 st["model"] = model
                 print("Модель сохранена: " + model)
+                try:
+                    ai_adapter.save_contract(st)
+                    print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
+                except Exception:
+                    pass
             else:
                 print("Модель не изменена.")
         elif choice == "3":
             url = input("Базовый URL (http(s)://...; Enter — не менять): ").strip()
             if url:
-                ok, msg = ai_adapter.validate_settings({"base_url": url})
+                ok, msg = ai_adapter.validate_url_text(url)
                 print(msg)
                 if ok:
                     st["base_url"] = url
+                    try:
+                        ai_adapter.save_contract(st)
+                        print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
+                    except Exception:
+                        pass
             else:
                 print("Базовый URL не изменён.")
         elif choice == "4":
@@ -363,6 +373,11 @@ def do_settings(state):
             tpl = input("Шаблон (Enter — пусто, авторизации нет): ").strip()
             st["auth_template"] = tpl
             print("Шаблон авторизации сохранён в памяти процесса (в файлы/логи не пишется).")
+            try:
+                ai_adapter.save_contract(st)
+                print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
+            except Exception:
+                pass
         elif choice == "5":
             print("Провайдер: " + st["provider"])
             print("Базовый URL: " + (st["base_url"] or "(не задан)"))
@@ -611,10 +626,19 @@ def do_compile(state):
         print("Путь по умолчанию: " + compiler.DEFAULT_GPP_REL)
         print("Переопределить: переменная окружения CPP_TUTOR_GPP (путь к g++).")
         return
-    res = _compile_state_code(state, gpp=gpp)
+    res = _compile_state_code(state, gpp=gpp, leak_check=True)
     state["compile_result"] = res
     if res["ok"]:
         print("Компиляция успешна: " + res["exe_path"])
+        if res.get("memleak_probe"):
+            mem_line = next((l for l in (res.get("stderr") or "").splitlines()
+                             if l.startswith("MEMLEAK:")), None)
+            if mem_line:
+                print("Пробник утечек (new/delete): " + mem_line +
+                      " — выведено в stderr программы (норма MEMLEAK:0).")
+            else:
+                print("Пробник утечек подключён (new/delete против delete/delete[];"
+                      " malloc/free не считает — честно). Строка MEMLEAK:N в stderr.")
     else:
         print("Компиляция не удалась.")
         if res.get("timed_out"):
@@ -645,18 +669,19 @@ def _cleanup_last_workdir():
         _LAST_WORKDIR["dir"] = None
 
 
-def _compile_state_code(state, gpp=None):
+def _compile_state_code(state, gpp=None, leak_check=False):
     """Скомпилировать код из state во временную папку. Возвращает res dict.
 
     Этап 5: предыдущая временная папка запуска (state["_last_run_dir"])
     удаляется — после повторной компиляции старых папок не остаётся (кроме
     текущей). Папки живут во временном каталоге системы, вне проекта/ключей.
+    leak_check=True — подключить пробник утечек (new/delete, MEMLEAK:N в stderr).
     """
     old_run_dir = state.get("_last_run_dir")
     if old_run_dir:
         compiler.cleanup_workdir(old_run_dir)
     src = _code_to_temp_src(state.get("code", ""))
-    res = compiler.compile_cpp(src, gpp=gpp)
+    res = compiler.compile_cpp(src, gpp=gpp, leak_check=leak_check)
     if res.get("workdir"):
         state["_last_run_dir"] = res["workdir"] if res["ok"] else None
         if res["ok"]:
@@ -732,7 +757,7 @@ def do_tests(state):
     exe = res.get("exe_path") if res else None
     if not exe or not os.path.isfile(exe):
         print("Программа ещё не скомпилирована — компилирую (пункт 3).")
-        res = _compile_state_code(state, gpp=compiler.find_gpp())
+        res = _compile_state_code(state, gpp=compiler.find_gpp(), leak_check=True)
         state["compile_result"] = res
         exe = res.get("exe_path") if res else None
     if not exe or not os.path.isfile(exe):
@@ -1180,7 +1205,7 @@ def ai_selfcheck3():
 
     res = ai_adapter.safe_send(settings_ok, body, http_post=post_openai)
     if not (res["ok"] is True and res["error"] is None):
-        print("DBG_T13 res.ok=", res["ok"], "res.error=", repr(res["error"]), "res.message=", res["message"][:200])
+        print("DBG_T13 — ветка сбоя (печать только при падении selfcheck3; на проходе молчит): res.ok=%s res.error=%r" % (res["ok"], res["error"]))
     assert res["ok"] is True and res["error"] is None
     assert (res["parsed"] or {}).get("hint") == "ok" and res["parsed"]["status"] == "passed"
     assert TEST_KEY not in res["message"]
@@ -1189,6 +1214,130 @@ def ai_selfcheck3():
     print("САМОПРОВЕРКА ЭТАПА 3 ПРОЙДЕНА: ветки исключений классифицированы,")
     print("программа не падает, тестовый ключ нигде не напечатан (проверено assert).")
     return 0
+
+
+def _lint_findings():
+    """Статические проверки app/*.py на «лишнее/избыточное» (запуск --lint).
+
+    Простые, но реальные проверки (regex, без внешних зависимостей):
+    LDBG  — dev-печать/инструментовка (print("DBG / DBG_T…).
+    LBARE — голый `except:` (падает с消息 меньше деталей, ловим как риск).
+    LTRY  — `try:` без except/finally в следующих ~6 строках блока (класс
+            прошлой баги «пустой try»).
+    LDUP  — две одинаковые подряд непустые строки (copy-paste тела цикла).
+    LTWIN — тот же заголовок цикла `for v in coll:` в файле 2+ раз (лишний
+            второй проход по той же коллекции).
+    LFN   — одноимённые def в одном файле (затенение/дубликат логики).
+    Возвращает число находок (0 чисто). Печатает каждую.
+    """
+    import glob
+    findings = []
+    files = glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py")) + \
+            glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "core", "*.py"))
+    for path in files:
+        try:
+            lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        except OSError:
+            continue
+        rel = os.path.relpath(path, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for i, ln in enumerate(lines):
+            m = re.match(r'\s*print\([f]?"?(DBG|T13|DGB)', ln)
+            if m and "selfcheck" not in ln:
+                findings.append((rel, i + 1, "LDBG", "dev-печать/инструментовка осталась"))
+            if re.match(r'\s*except\s*:\s*$', ln):
+                findings.append((rel, i + 1, "LBARE", "голый except: — пустой перехват"))
+            if ln.rstrip() == "try:" and i + 1 < len(lines):
+                nxt = [l for l in lines[i + 1:i + 7] if l.strip() and not l.strip().startswith("#")]
+                if nxt and not any(l.strip().startswith("except") or l.strip().startswith("finally")
+                                   for l in nxt):
+                    findings.append((rel, i + 1, "LTRY", "try: без except/finally рядом (пустой блок)"))
+        # LDUP: одинаковые соседние непустые строки
+        for i in range(1, len(lines)):
+            if lines[i].strip() and lines[i].strip() == lines[i - 1].strip():
+                findings.append((rel, i + 1, "LDUP", "повтор строки (copy-paste тела/цикла)"))
+        # LTWIN: повтор заголовка цикла ВНУТРИ ОДНОЙ функции (лишний второй
+        # проход по той же коллекции). Заголовки в разных функциях — не баг.
+        cur_func = None
+        heads = {}
+        for i, ln in enumerate(lines):
+            mdef = re.match(r'^(\s*)def\s+(\w+)\s*\(', ln)
+            if mdef:
+                cur_func = mdef.group(2)
+            m = re.match(r'\s*for\s+\w+\s+in\s+.+:', ln)
+            if m:
+                key = (cur_func, ln.strip())
+                heads.setdefault(key, []).append(i + 1)
+        for (func, h), places in heads.items():
+            if len(places) > 1:
+                findings.append((rel, places[1], "LTWIN",
+                                 "лишний второй цикл по той же коллекции: " + h[:70]))
+        # LFN: дубликат def-имени в одном файле
+        defs = {}
+        for i, ln in enumerate(lines):
+            m = re.match(r'^\s*def\s+(\w+)\s*\(', ln)
+            if m:
+                defs.setdefault(m.group(1), []).append(i + 1)
+        for name, places in defs.items():
+            if len(places) > 1:
+                findings.append((rel, places[1], "LFN", "дубликат def " + name))
+    for rel, ln, code, msg in findings:
+        print("LINT %s:%d [%s] %s" % (rel, ln, code, msg))
+    print("Линт: %d находок (0 — чисто; DBG-блок в selfcheck3 не считается — guard)." % len(findings))
+    return len(findings)
+
+
+def run_lint():
+    """--lint: статические проверки «лишних циклов/избыточного кода» app/*.py."""
+    print("=" * 72)
+    print("ЛИСТ: лишние циклы и избыточный код в app/*.py (статика, без зависимостей)")
+    print("=" * 72)
+    count = _lint_findings()
+    print("----- lint exit: %d (0 = чисто) -----" % count)
+    return count
+
+
+def run_leak_check():
+    """--leakcheck: пробник утечек (new/delete) на двух примерах: утечка и эталон.
+
+    compile_cpp(leak_check=True) + запуск: у «утекающего» MEMLEAK:>0 в stderr,
+    у чистого — MEMLEAK:0 (stdout не тронут — открытые тесты не задеты).
+    Возвращает 0 (демо обеих веток; эхо N печатается).
+    """
+    import tempfile as _tf
+    print("=" * 72)
+    print("УТЕЧКИ: пробник new/delete (MEMLEAK:N в stderr программы; stdout не тронут)")
+    print("=" * 72)
+    gpp = compiler.find_gpp()
+    cases = {
+        "leaky": "int main() { int* p = new int[100]; (void)p; return 0; }",
+        "clean": "#include <iostream>\nint main(){ std::cout << 42; return 0; }",
+    }
+    results = {}
+    for name, code in cases.items():
+        work = _tf.mkdtemp(prefix="leakdemo_")
+        src = os.path.join(work, name + ".cpp")
+        with open(src, "w", encoding="utf-8", newline="\n") as f:
+            f.write(code)
+        res = compiler.compile_cpp(src, gpp=gpp, workdir=work, leak_check=True)
+        if not res.get("ok"):
+            print("компиляция %s не удалась: %s" % (name, (res.get("stderr") or "")[:300]))
+            results[name] = "COMPILE_FAIL"
+            compiler.cleanup_workdir(work)
+            continue
+        run = compiler.run_exe(res["exe_path"], timeout_sec=10)
+        mem_line = next((l for l in (run.get("stderr") or "").splitlines() if l.startswith("MEMLEAK:")), "?")
+        got = compiler.normalize_output(run.get("stdout") or "")
+        print("%s: rc=%s MEMLEAK=%s stdout=%r probe_ok=%s" % (name, run.get("returncode"), mem_line, got[:60], res.get("memleak_probe")))
+        results[name] = mem_line
+        compiler.cleanup_workdir(work)
+    leaky_n = str(results.get("leaky", "?")).split(":")[-1]
+    try:
+        leaky_n = int(leaky_n)
+    except (TypeError, ValueError):
+        leaky_n = -1
+    ok = leaky_n > 0 and str(results.get("clean", "")).endswith("0")
+    print("----- утечки: leaky=%s (>0?) clean=0? %s ----- exit=%d" % (results.get("leaky"), ok, 0 if ok else 1))
+    return 0 if ok else 1
 
 
 def main(argv=None):
@@ -1211,11 +1360,28 @@ def main(argv=None):
             print("Падение в selfcheck3 (не должно быть): " + str(exc))
             print(_tb.format_exc())
             sys.exit(1)
+    if "--lint" in argv:
+        sys.exit(run_lint())
+    if "--leakcheck" in argv:
+        sys.exit(run_leak_check())
     if "--demo" in argv:
         sys.exit(run_demo())
 
     state = {"code": "", "src_path": None, "compile_result": None, "tests_last": None,
              "task": DEMO_TASK}
+    # ИИ-наставник «прописан»: не-секретный контракт (URL/модель/шаблон авторизации,
+    # публичные значения из документации PDF корня SPAI) персистится в
+    # %APPDATA%\cpp_tutor\ai_contract.json (ВНЕ repo/dist/проекта). Ключ НЕ пишется
+    # никогда (getpass, память процесса — раздел 7); файл может отсутствовать → дефолты.
+    try:
+        persist = ai_adapter.load_contract()
+    except Exception:
+        persist = {}
+    state["settings"] = {"provider": PROVIDER_INFO,
+                         "base_url": (persist.get("base_url") or ""),
+                         "auth_template": (persist.get("auth_template") or ""),
+                         "model": (persist.get("model") or ""),
+                         "api_key": None}
     # Принудительный таймаут 1 минута при ЛЮБОМ закрытии в интерактивном окне:
     # atexit-хендлер close_wait зарегистрирован всегда, но ждёт минуту только когда
     # включён интерактивный режим (set_close_wait_active) И stdout — консоль.

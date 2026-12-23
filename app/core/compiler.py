@@ -28,6 +28,27 @@ DEFAULT_GPP_REL = os.path.join(SPAI_ROOT, "compiler", "bin", "g++.exe")
 DEFAULT_TIMEOUT_SEC = 10
 MAX_OUTPUT_BYTES = 64 * 1024
 
+# Пробник утечек памяти (C++ студенческий код, Этап «проверки»). Считает только
+# new/new[] против delete/delete[] (malloc/free не ловит — честно в сообщении).
+# Печатает СТРОГО в stderr ("MEMLEAK:N", N — разница счётчиков на выходе), stdout
+# не трогает: сравнение открытых тестов (normalize_output по stdout) не страдает.
+# static LeakProbe печатает в деструкторе (нормальный exit/return main); жёсткий
+# _exit/падение — не печатает (честно: «не накрыто», не врёт про отсутствие утечки).
+LEAK_PROBE_CPP = r"""#include <cstdio>
+#include <cstdlib>
+#include <cstddef>
+#include <new>
+static long long new_count = 0;
+static long long delete_count = 0;
+void* operator new(std::size_t sz) { ++new_count; return std::malloc(sz); }
+void* operator new[](std::size_t sz) { ++new_count; return std::malloc(sz); }
+void operator delete(void* p) noexcept { if (p) { ++delete_count; std::free(p); } }
+void operator delete[](void* p) noexcept { if (p) { ++delete_count; std::free(p); } }
+void operator delete(void* p, std::size_t) noexcept { if (p) { ++delete_count; std::free(p); } }
+void operator delete[](void* p, std::size_t) noexcept { if (p) { ++delete_count; std::free(p); } }
+struct LeakProbe { ~LeakProbe() { std::fprintf(stderr, "MEMLEAK:%lld\n", new_count - delete_count); } };
+static LeakProbe leak_probe;"""
+
 
 def find_gpp():
     """Вернуть путь к g++ или None. Порядок (раздел 8 + Этап 6):
@@ -58,15 +79,6 @@ def find_gpp():
     return shutil.which("g++")
 
 
-def normalize_output(s):
-    """Нормализация краёв вывода — как в scripts/verify_tests.ps1:
-    справа срезать \\r\\n\\t пробелы, слева TrimStart (все ведущие пробелы)."""
-    if s is None:
-        return ""
-    s = re.sub(r"[\r\n\t ]+$", "", s)
-    return s.lstrip()
-
-
 def _truncate_text(text, limit=MAX_OUTPUT_BYTES, note="...(вывод обрезан, предел %d КБ)"):
     """Ограничить объём вывода (Этап 5): хвост с заметкой, без падения."""
     text = text or ""
@@ -84,17 +96,21 @@ def normalize_output(s):
     return s.lstrip()
 
 
-def compile_cpp(src_path, gpp=None, workdir=None, timeout_sec=120):
+def compile_cpp(src_path, gpp=None, workdir=None, timeout_sec=120, leak_check=False):
     """Скомпилировать src_path в workdir (mkdtemp, если не задан).
 
-    Возвращает dict: ok, exe_path, workdir, gpp, stderr, timed_out, truncated.
+    Возвращает dict: ok, exe_path, workdir, gpp, stderr, timed_out, truncated,
+    memleak_probe (bool — подключён ли пробник утечек).
     workdir НЕ удаляется здесь — удаляет вызывающий (cleanup_workdir).
     Этап 5: вывод компилятора ограничен (MAX_OUTPUT_BYTES) — огромный каскад
     ошибок компиляции не заваливает терминал без предела.
+    Пробник утечек (leak_check=True): LEAK_PROBE_CPP собирается ПЕРВЫМ в списке
+    источников (один TU с operator new/delete), студенческий файл — вторым.
     """
     gpp = gpp or find_gpp()
     result = {"ok": False, "exe_path": None, "workdir": None,
-              "gpp": gpp, "stderr": "", "timed_out": False, "truncated": False}
+              "gpp": gpp, "stderr": "", "timed_out": False, "truncated": False,
+              "memleak_probe": False}
     if not gpp or not os.path.isfile(gpp):
         result["stderr"] = ("Компилятор g++ не найден. Путь по умолчанию: "
                             r"compiler\bin\g++.exe (в комплекте SPAI). "
@@ -108,8 +124,15 @@ def compile_cpp(src_path, gpp=None, workdir=None, timeout_sec=120):
     result["workdir"] = workdir
     exe_path = os.path.join(workdir, "student.exe")
     try:
+        sources = [src_path]
+        if leak_check:
+            probe_path = os.path.join(workdir, "_leakprobe.cpp")
+            with open(probe_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(LEAK_PROBE_CPP)
+            sources = [probe_path, src_path]
+            result["memleak_probe"] = True
         proc = subprocess.run(
-            [gpp, "-std=c++17", "-O2", "-o", exe_path, src_path],
+            [gpp, "-std=c++17", "-O2", "-o", exe_path] + sources,
             capture_output=True, text=True, timeout=timeout_sec,
         )
         raw = (proc.stderr or "") + (proc.stdout or "")

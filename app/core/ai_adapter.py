@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """core/ai_adapter.py — обработка исключений Этапа 3 (подключение ИИ-наставника).
 
 Принцип (раздел 7/9 инструкции C++ Tutor, «не выдумывай»):
@@ -53,6 +53,76 @@ def documented_models_text():
     return ", ".join(DOCUMENTED_DEFAULTS["models_doc"])
 
 
+# --- персистентность НЕсекретного контракта (ключ НИКОГДА не пишется) ---------
+# Файл: %APPDATA%\cpp_tutor\ai_contract.json — ВНЕ repo/dist/проекта, только
+# базовые URL/модель/шаблон авторизации (публичные значения из документации).
+# api_key всегда вырезается (память процесса по разделу 7): ни файл, ни
+# .env-семантика, ни сборка, ни дочерние процессы, ни вывод. Нет файла → дефолты.
+_CONTRACT_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
+                             "cpp_tutor")
+_CONTRACT_PATH = os.path.join(_CONTRACT_DIR, "ai_contract.json")
+
+
+def default_contract():
+    """Не-секретные документированные значения по умолчанию (PDF корня SPAI)."""
+    d = documented_defaults()
+    return {"base_url": d["base_url"], "model": d["model"],
+            "auth_template": d["auth_template"], "chat_path": d["chat_path"],
+            "max_tokens": d["max_tokens"]}
+
+
+def _strip_key(contract):
+    """Гарантия: в сохраняемом/загружаемом контракте ключа НЕТ (память процесса)."""
+    return {k: v for k, v in (contract or {}).items() if k != "api_key"}
+
+
+def load_contract(merge_defaults=True):
+    """Прочитать не-секретный контракт из %APPDATA% (ключ игнорируется всегда).
+
+    Возвращает dict (валидные непустые поля; при merge_defaults — поверх
+    документированных значений; не-http base_url отбрасывается → дефолт).
+    Файл без ключа по построению (_strip_key применяется и на запись).
+    """
+    contract = default_contract() if merge_defaults else {}
+    try:
+        with open(_CONTRACT_PATH, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data = _strip_key(data)
+            for field in ("base_url", "model", "auth_template", "chat_path"):
+                val = data.get(field)
+                if isinstance(val, str) and val.strip():
+                    contract[field] = val.strip()
+            if isinstance(data.get("max_tokens"), int):
+                contract["max_tokens"] = data["max_tokens"]
+    except (OSError, ValueError):
+        pass
+    if merge_defaults:
+        base = contract.get("base_url") or ""
+        if not (base.startswith("http://") or base.startswith("https://")):
+            contract["base_url"] = default_contract()["base_url"]
+    return contract
+
+
+def save_contract(contract):
+    """Сохранить НЕ-секретный контракт в %APPDATA% (ключ вырезается всегда).
+
+    Возвращает ok. Не пишет при пустом результате (нет файла → дефолты).
+    """
+    clean = _strip_key(contract or {})
+    payload = {k: v for k, v in clean.items() if k in
+               ("base_url", "model", "auth_template", "chat_path", "max_tokens")}
+    if not payload:
+        return False
+    try:
+        os.makedirs(_CONTRACT_DIR, exist_ok=True)
+        with open(_CONTRACT_PATH, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        return True
+    except OSError:
+        return False
+
+
 # --- иерархия исключений Этапа 3 (понятные сообщения, без ключа) -------------
 
 class AiError(Exception):
@@ -94,6 +164,18 @@ def mask_key(key):
     if not key:
         return "не задан"
     return "задан (в памяти процесса, длина %d символов)" % len(key)
+
+
+def validate_url_text(url):
+    """Проверка только формата базового URL (пункт 7, шаг 3): непусто и
+    http(s)://. Не требует ключа — URL/модель/шаблон сохраняются в файл-контракт
+    без ключа (ключ остаётся в памяти процесса, шаг 1)."""
+    u = (url or "").strip()
+    if not u:
+        return False, "Базовый URL не введён (пункт 7, шаг 3)."
+    if not (u.startswith("http://") or u.startswith("https://")):
+        return False, "Базовый URL должен начинаться с http:// или https:// (введите в пункте 7)."
+    return True, "Базовый URL принят: " + u
 
 
 def validate_settings(settings):
