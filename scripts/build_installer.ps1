@@ -30,6 +30,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 $dist = Join-Path $root 'dist'
+if ($env:CT_DIST_DIR) { $dist = Join-Path $root $env:CT_DIST_DIR }
 $data = Join-Path $dist 'data'
 $exeName = 'cpp_tutor.exe'
 

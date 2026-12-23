@@ -34,9 +34,12 @@ DOCUMENTED_DEFAULTS = {
     "base_url": "https://foundation-models.api.cloud.ru/v1",
     "auth_template": "Authorization: Bearer <key>",
     "chat_path": "/chat/completions",
-    "model": "ai-sage/GigaChat3.5-432B-A28B",
+    # «Те же настройки подключения, что у ИИ-наставника этой сессии»: каталог
+    # PDF корня SPAI (публикация 17.12.2026) содержит GigaChat-4-708B-A41 —
+    # это и есть модель моего провайдера (cloudru). Ключ в defaults НЕ входит.
+    "model": "GigaChat-4-708B-A41",
     "max_tokens": 600,
-    "models_doc": ["GigaChat-4-708B-A41", "GigaChat-4-37B-A3",
+    "models_doc": ["GigaChat-4-708B-A41 (модель этой сессии)", "GigaChat-4-37B-A3",
                    "GigaChat3.5-432B-A28B (GigaChat 3.5 Ultra)",
                    "GigaChat-3-Pro", "GigaChat3-10B-A1.8B (GigaChat Lightning)"],
 }
@@ -74,6 +77,52 @@ def default_contract():
 def _strip_key(contract):
     """Гарантия: в сохраняемом/загружаемом контракте ключа НЕТ (память процесса)."""
     return {k: v for k, v in (contract or {}).items() if k != "api_key"}
+
+
+def ensure_contract_file():
+    """Прописать не-секретный контракт «по умолчанию» (документированные URL /
+    модель этой сессии / путь / шаблон Bearer <key>) в %APPDATA%\\cpp_tutor:
+    если файла нет, он битый, или в нём пустые/старые дефолтные значения —
+    применяем текущие документированные дефолты. Явную правку студента
+    (валидный http URL, модель не равная прежнему дефолту, max_tokens>0)
+    НЕ затираем. Ключ НЕ пишется никогда (whitelist без api_key).
+    Возвращает путь (str) или None при ошибке.
+    """
+    path = _CONTRACT_PATH
+    try:
+        stored = {}
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8-sig") as f:
+                    stored = json.load(f)
+                if not isinstance(stored, dict):
+                    stored = {}
+            except (OSError, ValueError):
+                stored = {}
+        legacy_model = "ai-sage/GigaChat3.5-432B-A28B"
+        d = default_contract()
+        merged = dict(stored)
+        for field in ("base_url", "model", "auth_template", "chat_path", "max_tokens"):
+            val = stored.get(field)
+            if field == "base_url" and isinstance(val, str) and val.strip() and \
+                    (val.startswith("http://") or val.startswith("https://")):
+                continue  # явный валидный URL студента не трогаем
+            if field == "model" and isinstance(val, str) and val.strip() and val.strip() != legacy_model:
+                continue  # явная модель студента не трогаем (легаси-артефакт обновляем)
+            if field == "max_tokens" and isinstance(val, int) and val > 0:
+                continue
+            merged[field] = d.get(field)
+        merged = _strip_key(merged)
+        payload = {k: v for k, v in merged.items() if k in
+                   ("base_url", "model", "auth_template", "chat_path", "max_tokens")}
+        if payload == {k: v for k, v in stored.items() if k in payload} and os.path.isfile(path):
+            return path  # уже совпадает — не переписываем файл
+        os.makedirs(_CONTRACT_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        return path
+    except OSError:
+        return None
 
 
 def load_contract(merge_defaults=True):
@@ -192,8 +241,8 @@ def validate_settings(settings):
         missing.append("базовый URL API (пункт 7; по умолчанию из документации: "
                        "https://foundation-models.api.cloud.ru/v1)")
     if not (st.get("model") or "").strip():
-        missing.append("название модели (пункт 7; пример из каталога PDF: "
-                       "ai-sage/GigaChat3.5-432B-A28B)")
+        missing.append("название модели (пункт 7; по умолчанию уже прописано: "
+                       "GigaChat-4-708B-A41, как у ИИ-наставника этой сессии)")
     if not (st.get("api_key") or "").strip():
         missing.append("API-ключ (пункт 7: ввод скрытый, в памяти процесса)")
     if missing:

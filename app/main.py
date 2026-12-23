@@ -314,6 +314,16 @@ def do_settings(state):
     """
     st = state.setdefault("settings", {"provider": PROVIDER_INFO,
                                        "base_url": "", "auth_template": "", "model": "", "api_key": None})
+    try:
+        ai_adapter.ensure_contract_file()
+    except Exception:
+        pass
+    print("Настройка подключения к ИИ (контракт из PDF «GigaChat API…» в корне SPAI):")
+    print("Значения по умолчанию уже прописаны (те же, что у ИИ-наставника этой")
+    print("сессии: базовый адрес foundation-models.api.cloud.ru/v1, путь /chat/completions,")
+    print("модель GigaChat-4-708B-A41, шаблон «Authorization: Bearer <key>») — в файл")
+    print("%APPDATA%\\cpp_tutor\\ai_contract.json, ключ туда не пишется никогда.")
+    print_sep()
     while True:
         print("Настройка подключения к ИИ:")
         print("Провайдер: " + st["provider"])
@@ -1179,11 +1189,13 @@ def ai_selfcheck3():
 
     # 11. Документация заземлилась (PDF корня SPAI): транспорт создаётся по
     #     контракту (base_url не пуст), НО НЕ ВЫЗЫВАЕТСЯ — без сети здесь.
+    #     Модель по умолчанию = модель ИИ-наставника этой сессии (GigaChat-4-708B-A41
+    #     из каталога PDF; ключ в defaults отсутствует — только память процесса).
     doc_defaults = ai_adapter.documented_defaults()
     assert doc_defaults["base_url"].startswith("https://")
     assert doc_defaults["auth_template"] == "Authorization: Bearer <key>"
     assert doc_defaults["chat_path"] == "/chat/completions"
-    assert doc_defaults["model"] == "ai-sage/GigaChat3.5-432B-A28B"
+    assert doc_defaults["model"] == "GigaChat-4-708B-A41"
     assert ai_adapter.make_http_transport({"base_url": "https://example.invalid",
                                            "auth_template": "Authorization: Bearer <key>",
                                            "model": "demo", "api_key": TEST_KEY}) is not None
@@ -1374,6 +1386,7 @@ def main(argv=None):
     # %APPDATA%\cpp_tutor\ai_contract.json (ВНЕ repo/dist/проекта). Ключ НЕ пишется
     # никогда (getpass, память процесса — раздел 7); файл может отсутствовать → дефолты.
     try:
+        ai_adapter.ensure_contract_file()
         persist = ai_adapter.load_contract()
     except Exception:
         persist = {}
@@ -1382,6 +1395,8 @@ def main(argv=None):
                          "auth_template": (persist.get("auth_template") or ""),
                          "model": (persist.get("model") or ""),
                          "api_key": None}
+    # Ключ по умолчанию НЕ вставляется (раздел 7): только память процесса,
+    # getpass; без введённого ключа запроса к ИИ не бывает (честное «не настроено»).
     # Принудительный таймаут 1 минута при ЛЮБОМ закрытии в интерактивном окне:
     # atexit-хендлер close_wait зарегистрирован всегда, но ждёт минуту только когда
     # включён интерактивный режим (set_close_wait_active) И stdout — консоль.
