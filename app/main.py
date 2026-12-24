@@ -420,7 +420,7 @@ def do_check_connection(state):
     if ok_cfg:
         transport = ai_adapter.make_http_transport(st)
         if not transport:
-            print("Подключение не настроено: " + (cfg_msg or "нет транспорта"))
+            print(cfg_msg or "Подключение не настроено: нет транспорта (базовый URL пуст).")
             print("Ключ: " + mask_key(st.get("api_key")))
             return
         res = ai_adapter.safe_send(st, {"model": st.get("model") or ai_adapter.documented_defaults()["model"],
@@ -440,7 +440,7 @@ def do_check_connection(state):
             print(("Ошибка авторизации (HTTP " + sc + "): ключ не принят." if sc == "403"
                    else "Ошибка авторизации (HTTP 401): проверьте форму заголовка/ключ."))
             print("Ключ: " + mask_key(st.get("api_key")) + " (не печатается далее).")
-            print("Форма авторизации по умолчанию «Authorization: Bearer <key>»; Api-Key-форма даёт 401.")
+            print("Форма по умолчанию «Authorization: Bearer <key>»; Api-Key-форма даёт 401.")
             print("Если ключ отозван/не для этого проекта: введите реальный (пункт 7-1 или файл 7-7).")
         elif sc == "429":
             print("Лимит запросов (HTTP 429): повторите позже.")

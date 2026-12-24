@@ -304,37 +304,17 @@ def validate_url_text(url):
     return True, "Базовый URL принят: " + u
 
 
-def _looks_like_placeholder(key):
-    """True только для ОЧЕВИДНЫХ placeholder/не-ключ (раздел 7): пустое,
-    точное совпадение с известными заглушками («your api key», <key>, example,
-    test-key, «api key», «ключ» и т.п.), обрывки (длина < 8) или загрязнение
-    ввода (пробелы/кавычки/контрольные символы внутри). Реальный введённый
-    пользователем ключ НЕ отвергаем по длине/алфавиту/префиксу — решение об
-    авторизации принимает сервер (401/403), а не клиент по догадке.
-    Значение никогда не печатаем."""
-    k = (key or "").strip()
-    if not k:
-        return True
-    if len(k) < 8:
-        return True
-    low = k.lower()
-    if low in ("your api key", "your api key here", "your key", "your token",
-               "example", "sk-example", "<key>", "api key", "apikey", "key",
-               "test-key", "test", "token", "secret", "your-secret-key",
-               "placeholder", "введите ключ", "ключ", "your apikey"):
-        return True
-    if any(ch in k for ch in (' ', '"', "'", "\n", "\t", "\r")):
-        return True
-    return False
-
-
 def validate_settings(settings):
     """Проверить, что введено минимально необходимое (значения из пункта 7
     меню; значения по умолчанию — из PDF-документации корня SPAI, не выдуманы).
 
     Формат URL/заголовка не проверяем содержательно (раздел 7) — только
-    непустоту и http(s):// для URL. Ключ обязателен для реального запроса.
-    Возвращает (ok, сообщение).
+    непустоту и http(s):// для URL. Ключ обязателен для реального запроса
+    (непустой). Клиент НЕ гадает, «похож ли ключ на ключ» — решение об
+    авторизации принимает сервер ответом 401/403 при живой отправке. Поэтому
+    ветки «ключ похож на placeholder» в программе НЕТ и такого текста нет:
+    реальный (не пустой) ключ всегда принимается и уходит в заголовок
+    авторизации. Возвращает (ok, сообщение без внешнего префикса).
     """
     st = settings or {}
     missing = []
@@ -346,10 +326,8 @@ def validate_settings(settings):
                        "GigaChat-4-708B-A41, как у ИИ-наставника этой сессии)")
     if not (st.get("api_key") or "").strip():
         missing.append("API-ключ (пункт 7: ввод скрытый, в памяти процесса)")
-    elif _looks_like_placeholder(st.get("api_key")):
-        missing.append("API-ключ похож на placeholder/не-key (пункт 7: введите реальный ключ; значение не показывается)")
     if missing:
-        return False, "Подключение не настроено: " + "; ".join(missing) + "."
+        return False, "не настроено: " + "; ".join(missing) + "."
     if not ((st.get("base_url") or "").startswith("http://") or (st.get("base_url") or "").startswith("https://")):
         return False, "Базовый URL должен начинаться с http:// или https:// (введите в пункте 7)."
     return True, "Настройки заполнены (URL/модель/ключ заданы)."
