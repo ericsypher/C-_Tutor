@@ -1301,13 +1301,13 @@ def ai_selfcheck3():
 
     # 11. Документация заземлилась (PDF корня SPAI): транспорт создаётся по
     #     контракту (base_url не пуст), НО НЕ ВЫЗЫВАЕТСЯ — без сети здесь.
-    #     Модель по умолчанию = модель ИИ-наставника этой сессии (GigaChat-4-708B-A41
+    #     Модель по умолчанию = модель ИИ-наставника этой сессии (GigaChat/GigaChat-4-708B-A41),
     #     из каталога PDF; ключ в defaults отсутствует — только память процесса).
     doc_defaults = ai_adapter.documented_defaults()
     assert doc_defaults["base_url"].startswith("https://")
     assert doc_defaults["auth_template"] == "Authorization: Bearer <key>"
     assert doc_defaults["chat_path"] == "/chat/completions"
-    assert doc_defaults["model"] == "cloudru/GigaChat/GigaChat-4-708B-A41"
+    assert doc_defaults["model"] == "GigaChat/GigaChat-4-708B-A41"
     assert ai_adapter.make_http_transport({"base_url": "https://example.invalid",
                                            "auth_template": "Authorization: Bearer <key>",
                                            "model": "demo", "api_key": TEST_KEY}) is not None

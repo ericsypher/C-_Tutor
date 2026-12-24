@@ -28,21 +28,22 @@ except Exception:
     http_post = None
 
 DOCUMENTED_DEFAULTS = {
-    # Источник: PDF в корне SPAI (публикация 17.12.2026) — Этап 3 заземлён на
-    # документацию (раздел 7 инструкции C++ Tutor). Значения ПО УМОЛЧАНИЮ для
-    # пункта 7 (студент переопределяет); не выдуманы. Ключ в defaults НЕ входит.
+    # Источник настроек «как у ИИ-наставника этой сессии» + код студента (OpenAI-
+    # клиент): PDF «GigaChat API…» в корне SPAI (публикация 17.12.2026) для
+    # базового адреса/пути/авторизации (раздел 7), а id модели и max_tokens —
+    # из сниппета подключения (OpenAI(api_key=…, base_url=…), request
+    # model="GigaChat/GigaChat-4-708B-A41", max_tokens=2500). Значения ПО
+    # УМОЛЧАНИЮ для пункта 7 (студент переопределяет); не выдуманы; ключ в
+    # defaults НЕ входит (по правилу раздела 7 только в память процесса).
     "base_url": "https://foundation-models.api.cloud.ru/v1",
     "auth_template": "Authorization: Bearer <key>",
     "chat_path": "/chat/completions",
-    # «Те же настройки подключения, что у ИИ-наставника этой сессии»: полный id модели
-    # берётся дословно из opencode.json агента (cloudru/GigaChat/GigaChat-4-708B-A41),
-    # проверен живым POST (Bearer+этот id — сервер отвечает моделью; короткий
-    # каталожный id «GigaChat-4-708B-A41» даёт пустой ответ, Api-Key-заголовок — 401).
-    "model": "cloudru/GigaChat/GigaChat-4-708B-A41",
-    "max_tokens": 600,
-    "models_doc": ["cloudru/GigaChat/GigaChat-4-708B-A41 (рабочая модель этой сессии, из opencode.json)",
-                   "GigaChat-4-708B-A41 (каталог PDF)", "GigaChat-4-37B-A3",
-                   "GigaChat3.5-432B-A28B (GigaChat 3.5 Ultra)",
+    "model": "GigaChat/GigaChat-4-708B-A41",
+    "max_tokens": 2500,
+    "models_doc": ["GigaChat/GigaChat-4-708B-A41 (id из кода подключения, дефолт этой сессии)",
+                   "cloudru/GigaChat/GigaChat-4-708B-A41 (полный id из opencode.json агента)",
+                   "GigaChat-4-708B-A41 (каталог PDF)",
+                   "GigaChat-4-37B-A3", "GigaChat3.5-432B-A28B (GigaChat 3.5 Ultra)",
                    "GigaChat-3-Pro", "GigaChat3-10B-A1.8B (GigaChat Lightning)"],
 }
 
