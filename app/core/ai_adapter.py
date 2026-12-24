@@ -215,6 +215,61 @@ def mask_key(key):
     return "задан (в памяти процесса, длина %d символов)" % len(key)
 
 
+def load_settings_json(path, base_dir=None):
+    """Загрузить настройки подключения к ИИ из JSON-файла (пункт 7 меню).
+
+    Принимаются не-секретные поля контракта: base_url, model, auth_template,
+    chat_path, max_tokens — и отдельно api_key, который берётся ТОЛЬКО в память
+    процесса (mask_key в сообщениях; в файл-контракт не пишется никогда —
+    whitelist в save_contract; в вывод не попадает). Файл пользователя на его
+    машине — это его выбор; значение в память — то же правило раздела 7, что и
+    getpass.
+
+    Возвращает (ok, сообщение, patch_dict, mem_key_or_None):
+    - нет файла / не JSON / не dict → (False, понятное сообщение, {}, None)
+      БЕЗ падения и без эха содержимого файла (в нём может быть ключ);
+    - base_url не http(s) → принимаем как введено, но сообщение предупреждает.
+    Пустой файл/пустые значения не перезаписывают текущие настройки.
+    """
+    patch = {}
+    mem_key = None
+    try:
+        p = os.path.abspath(os.path.join(base_dir or os.getcwd(), path))
+    except Exception:
+        p = path
+    if not os.path.isfile(p):
+        return False, "Файл настроек не найден: " + str(p), patch, mem_key
+    try:
+        with open(p, "r", encoding="utf-8-sig", errors="replace") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        return False, "Файл не является валидным JSON (содержимое не показывается — " \
+                      "там может быть ключ): " + type(exc).__name__, patch, mem_key
+    if not isinstance(data, dict):
+        return False, "JSON-файл настроек должен быть объектом {...}, найдено: " + type(data).__name__, patch, mem_key
+    for field in ("base_url", "model", "auth_template", "chat_path"):
+        val = data.get(field)
+        if isinstance(val, str) and val.strip():
+            patch[field] = val.strip()
+    mt = data.get("max_tokens")
+    if isinstance(mt, int) and mt > 0:
+        patch["max_tokens"] = mt
+    key = data.get("api_key")
+    if isinstance(key, str) and key.strip():
+        mem_key = key.strip()  # только память процесса; в контракт/файл/вывод не идёт
+    msg_parts = []
+    burl = patch.get("base_url", "")
+    if burl and not (burl.startswith("http://") or burl.startswith("https://")):
+        msg_parts.append("base_url не http(s) — проверьте формат (из документации провайдера).")
+    loaded = [k for k in ("base_url", "model", "auth_template", "chat_path", "max_tokens") if k in patch]
+    if mem_key:
+        msg_parts.append("ключ из файла принят в память процесса (в файлы/контракт не пишется, в сообщениях не виден).")
+    if not loaded and not mem_key:
+        return False, "JSON-файл не содержит ни одного известного поля (base_url/model/auth_template/chat_path/max_tokens/api_key).", patch, mem_key
+    msg_parts.insert(0, "Настройки загружены из файла: " + str(p) + " (поля: " + ", ".join(loaded or ["—"]) + ").")
+    return True, " ".join(msg_parts), patch, mem_key
+
+
 def validate_url_text(url):
     """Проверка только формата базового URL (пункт 7, шаг 3): непусто и
     http(s)://. Не требует ключа — URL/модель/шаблон сохраняются в файл-контракт

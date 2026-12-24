@@ -335,9 +335,11 @@ def do_settings(state):
         print("      пример: Authorization: Bearer <key> — ПРИМЕР, не факт про Cloud.ru)")
         print("  5 — показать текущие настройки (ключ не выводится)")
         print("  6 — проверить подключение (реальный запрос — только если введён URL)")
+        print("  7 — загрузить настройки из JSON-файла (base_url/model/auth_template/chat_path/max_tokens;")
+        print("      api_key из файла берётся только в память процесса, в файл контракта не пишется)")
         print("  0 — назад в главное меню")
         print_blank()
-        choice = input("Выберите пункт (0-6): ").strip()
+        choice = input("Выберите пункт (0-7): ").strip()
         if choice == "1":
             try:
                 key = getpass.getpass("API-ключ (ввод не отображается; Enter — отмена): ")
@@ -396,6 +398,26 @@ def do_settings(state):
             print("Ключ: " + mask_key(st.get("api_key")))
         elif choice == "6":
             do_check_connection(state)
+        elif choice == "7":
+            print("JSON-файл настроек: объект с полями base_url, model, auth_template,")
+            print("chat_path, max_tokens и (необязательно) api_key — ключ берётся только")
+            print("в память процесса; в файл контракта и в сообщения не попадает.")
+            raw = input("Путь к JSON-файлу (Enter — отмена): ").strip().strip('"').strip("'")
+            if not raw:
+                print("Загрузка отменена.")
+                continue
+            ok, msg, patch, mem_key = ai_adapter.load_settings_json(raw)
+            print(msg)
+            if mem_key:
+                st["api_key"] = mem_key
+            if ok and patch:
+                for k, v in patch.items():
+                    st[k] = v
+                try:
+                    ai_adapter.save_contract(st)
+                    print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
+                except Exception:
+                    pass
         elif choice in ("0", ""):
             return
         else:
