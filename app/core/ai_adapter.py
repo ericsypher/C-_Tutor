@@ -512,9 +512,11 @@ def _classify_http(result):
         status = int(result.get("status_code", 0) or 0)
     except (TypeError, ValueError):
         status = 0
+    body_l = ((result.get("body_text") or "")).lower()
     if status in (401, 403):
         return AiAuthError
-    if status == 429:
+    if status == 429 or status == 402 or ("insufficient" in body_l) or ("insufficient_quota" in body_l) \
+            or ("balance" in body_l and "insufficient" in body_l):
         return AiLimitError
     if status >= 500 or status == 0:
         return AiUnavailableError
@@ -605,22 +607,31 @@ def safe_send(settings, payload, http_post=None, timeout_sec=30):
                 "message": msg}
 
     cls = _classify_http(result)
+    sc = result.get("status_code")
     if cls is AiAuthError:
         msg = ("Ошибка авторизации (HTTP %s). Проверьте API-ключ/проект — ключ "
                "вводится в пункте 7 (ввод скрытый), значение в логах не "
-               "показывается." % (result.get("status_code")))
+               "показывается." % (sc,))
         return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
-                "message": msg}
+                "message": msg, "status_code": sc}
     if cls is AiLimitError:
-        msg = ("Лимит/квота провайдера (HTTP 429). Запросы и расходы относятся к "
-               "учётной записи студента (раздел 7 «Кто оплачивает запросы»).")
+        body_l = ((result.get("body_text") or "")).lower()
+        if sc == 402 or "insufficient" in body_l or "balance" in body_l or "quota" in body_l:
+            msg = ("Сервер отвечает (подключение и авторизация работают), но у ключа "
+                   "нет баланса/квоты на эту модель (HTTP %s: %s). Запросы и расходы — "
+                   "на стороне учётной записи ключа (раздел 7 «Кто оплачивает запросы»); "
+                   "введите ключ с балансом (пункт 7-1 или файл 7-7)."
+                   % (sc, (result.get("body_text") or "")[:80].replace("\n", " ").strip()))
+        else:
+            msg = ("Лимит/квота провайдера (HTTP %s). Запросы и расходы относятся к "
+                   "учётной записи студента (раздел 7 «Кто оплачивает запросы»)." % (sc,))
         return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
-                "message": msg}
+                "message": msg, "status_code": sc}
     if cls is AiUnavailableError:
         msg = ("API/модель недоступны (HTTP %s). Повторите позже; название модели "
-               "проверьте по документации провайдера." % (result.get("status_code")))
+               "проверьте по документации провайдера." % (sc,))
         return {"ok": False, "parsed": None, "error": cls(msg), "raw_path": None,
-                "message": msg}
+                "message": msg, "status_code": sc}
 
     parsed, err, raw = parse_and_validate(result.get("body_text") or "")
     if err is not None:

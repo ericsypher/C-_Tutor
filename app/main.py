@@ -431,14 +431,20 @@ def do_check_connection(state):
                                         "max_tokens": 8},
                                    http_post=transport)
         sc = str(res.get("status_code") or "")
-        if res.get("ok") and res.get("parsed"):
+        bt = (res.get("body_text") or "")
+        bl = bt.lower()
+        if "insufficient" in bl or "balance" in bl or "quota" in bl or sc == "402":
+            print("Подключение работает: сервер отвечает («" + bt.strip()[:160].replace("\n", " ")
+                  + "»), но у текущего ключа нет баланса/квоты на эту модель. "
+                    "Запросы оплачивает учётная запись ключа (пункт 7-1/7-7, раздел 7).")
+        elif res.get("ok") and res.get("parsed"):
             hint = (res["parsed"].get("hint") or "").strip()
             print("Подключение работает: " + (res["message"] or "ответ модели принят")[:300])
             if hint:
                 print(hint[:2000])
         elif sc.startswith("2"):
             print("Подключение работает (HTTP " + sc + "): сервер ответил (рабочая модель по умолчанию — "
-                  + ai_adapter.documented_defaults()["model"] + ").")
+                  + ai_adapter.documented_defaults()["model"] + "). Формат ответа не наш статус-JSON.")
         elif sc in ("403", "401"):
             print(("Ошибка авторизации (HTTP " + sc + "): ключ не принят." if sc == "403"
                    else "Ошибка авторизации (HTTP 401): проверьте форму заголовка/ключ."))
@@ -447,10 +453,14 @@ def do_check_connection(state):
             print("Если ключ отозван/не для этого проекта: введите реальный (пункт 7-1 или файл 7-7).")
         elif sc == "429":
             print("Лимит запросов (HTTP 429): повторите позже.")
+        elif sc == "402":
+            print("Сервер отвечает, но у ключа нет баланса (HTTP 402): введите ключ с балансом (7-1/7-7).")
         elif sc.startswith("5"):
             print("Сервер недоступен (HTTP " + sc + "): повторите позже.")
         elif not sc:
             print("Сеть/ответ не дошли: проверьте соединение; битый ответ сохранён во временный файл.")
+        else:
+            print("Сервер ответил (HTTP " + sc + "), формат ответа не наш статус-JSON.")
         return
     print(cfg_msg)
     print("Ключ: " + mask_key(st.get("api_key")))
