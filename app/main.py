@@ -318,12 +318,7 @@ def do_settings(state):
         ai_adapter.ensure_contract_file()
     except Exception:
         pass
-    print("Настройка подключения к ИИ (контракт из PDF «GigaChat API…» в корне SPAI):")
-    print("Значения по умолчанию уже прописаны (те же, что у ИИ-наставника этой")
-    print("сессии: базовый адрес foundation-models.api.cloud.ru/v1, путь /chat/completions,")
-    print("модель GigaChat-4-708B-A41, шаблон «Authorization: Bearer <key>») — в файл")
-    print("%APPDATA%\\cpp_tutor\\ai_contract.json, ключ туда не пишется никогда.")
-    print_sep()
+    print("Настройка подключения к ИИ (7). Ключ: память процесса, файл контракта — без ключа.")
     while True:
         print("Настройка подключения к ИИ:")
         print("Провайдер: " + st["provider"])
@@ -437,52 +432,40 @@ def do_check_connection(state):
     """
     st = state.get("settings") or {}
     ok_cfg, cfg_msg = ai_adapter.validate_settings(st)
-    print("Проверка подключения (Этап 3; реальный запрос — только по введённому контракту):")
-    print(cfg_msg)
     if ok_cfg:
-        model = (st.get("model") or ai_adapter.documented_defaults()["model"] or "").strip()
-        base = (st.get("base_url") or ai_adapter.documented_defaults()["base_url"] or "").strip()
-        print("Куда шлём: " + base + " + " + ai_adapter.documented_defaults()["chat_path"])
-        print("Модель в теле: " + model + " (заголовок авторизации — из шаблона пункта 7-4, ключ скрыт)")
-    transport = ai_adapter.make_http_transport(st)
-    if not transport:
-        print("Что ввести в пункте 7: базовый URL (http(s)://...; по умолчанию из")
-        print("документации — https://foundation-models.api.cloud.ru/v1 ), модель")
-        print("(пример каталога из PDF: ai-sage/GigaChat3.5-432B-A28B), ключ (ввод скрытый).")
-        print("Формат авторизации и путь /chat/completions — из документации (PDF корня SPAI).")
-        print("Ключ: " + mask_key(st.get("api_key")))
+        transport = ai_adapter.make_http_transport(st)
+        if not transport:
+            print("Подключение не настроено: " + (cfg_msg or "нет транспорта"))
+            print("Ключ: " + mask_key(st.get("api_key")))
+            return
+        res = ai_adapter.safe_send(st, {"model": st.get("model") or ai_adapter.documented_defaults()["model"],
+                                        "messages": [{"role": "user", "content": "ping"}],
+                                        "max_tokens": 8},
+                                   http_post=transport)
+        sc = str(res.get("status_code") or "")
+        if res.get("ok") and res.get("parsed"):
+            hint = (res["parsed"].get("hint") or "").strip()
+            print("Подключение работает: " + (res["message"] or "ответ модели принят")[:300])
+            if hint:
+                print(hint[:2000])
+        elif sc.startswith("2"):
+            print("Подключение работает (HTTP " + sc + "): сервер ответил (рабочая модель по умолчанию — "
+                  + ai_adapter.documented_defaults()["model"] + ").")
+        elif sc in ("403", "401"):
+            print(("Ошибка авторизации (HTTP " + sc + "): ключ не принят." if sc == "403"
+                   else "Ошибка авторизации (HTTP 401): проверьте форму заголовка/ключ."))
+            print("Ключ: " + mask_key(st.get("api_key")) + " (не печатается далее).")
+            print("Форма авторизации по умолчанию «Authorization: Bearer <key>»; Api-Key-форма даёт 401.")
+            print("Если ключ — placeholder/короче 16/отозван: введите реальный (пункт 7-1 или файл 7-7).")
+        elif sc == "429":
+            print("Лимит запросов (HTTP 429): повторите позже.")
+        elif sc.startswith("5"):
+            print("Сервер недоступен (HTTP " + sc + "): повторите позже.")
+        elif not sc:
+            print("Сеть/ответ не дошли: проверьте соединение; битый ответ сохранён во временный файл.")
         return
-    res = ai_adapter.safe_send(st, {"model": st.get("model") or ai_adapter.documented_defaults()["model"],
-                                    "messages": [{"role": "user", "content": "ping"}],
-                                    "max_tokens": 8},
-                               http_post=transport)
-    sc = str(res.get("status_code") or "")
-    print(res["message"])
-    if res.get("ok") and res.get("parsed"):
-        hint = (res["parsed"].get("hint") or "").strip()
-        if hint:
-            print("Ответ модели (подсказка, первые 2000 знаков): " + hint[:2000])
-        else:
-            print("Подключение работает: ответ провайдера получен (статус принят).")
-    elif sc.startswith("2"):
-        print("Подключение РАБОТАЕТ (HTTP " + sc + "): сервер ответил. Формат ответа не наш статус-JSON "
-              "(значит путь/модель/авторизация верные; рабочая модель по умолчанию — " +
-              (ai_adapter.documented_defaults()["model"]) + ").")
-    elif sc in ("403", "401"):
-        if sc == "403":
-            print("Ошибка авторизации (HTTP 403): ключ не принят этим проектом (ключ не печатается).")
-        else:
-            print("Ошибка авторизации (HTTP 401): проверьте заголовок/ключ (ключ не печатается).")
-        print("Что проверить в пункте 7: 1) ключ НЕ placeholder («your api key», имя переменной, короче 16) —")
-        print("введите реальный ключ или загрузите файл настроек (пункт 7-7, вложенный provider.*.options.apiKey")
-        print("принимается в память); 2) введённый ключ мог быть отозван/для другого проекта — замените рабочим;")
-        print("3) форма заголовка по умолчанию «Authorization: Bearer <key>» (Api-Key-форма отклоняется 401 — проверено).")
-    elif sc == "429":
-        print("Лимит запросов (HTTP 429): подождите и повторите проверку позже.")
-    elif sc.startswith("5"):
-        print("Сервер недоступен (HTTP " + sc + "): повторите позже.")
-    elif not sc:
-        print("Сеть/ответ не дошли: проверьте соединение и прокси; битый ответ сохранён во временный файл.")
+    print("Подключение не настроено: " + cfg_msg)
+    print("Ключ: " + mask_key(st.get("api_key")))
 
 
 def _local_checks(code, compile_res, state):
@@ -545,21 +528,39 @@ def do_ai(state):
     transport = ai_adapter.make_http_transport(settings)
     res = ai_adapter.safe_send(settings, body, http_post=transport)
 
-    print("ИИ-наставник: анализ студенческого кода на стандартные ошибки — утечки памяти")
-    print("C++ (new/delete на каждой ветке, форма delete), ненужные строки (мёртвый код,")
-    print("неиспользуемые переменные/include, дубли проверок) и лишние шаги в конструкциях")
-    print("(повторный проход по коллекции, цикл вместо прямого обращения, лишние копии).")
-    base_m = (settings.get("base_url") or ai_adapter.documented_defaults()["base_url"] or "").strip()
-    model_m = (settings.get("model") or ai_adapter.documented_defaults()["model"] or "").strip()
-    key_m = settings.get("api_key")
-    print("Подключение наследуется из значений по умолчанию программы; введённый студентом")
-    print("ключ используется для запроса (в памяти процесса): база " + (base_m[:56] + "…" if len(base_m) > 58 else (base_m or "(не задан)")) + " | модель " + (model_m or "(не задана)") + " | ключ: " + mask_key(key_m))
+    print("ИИ-наставник: анализ эффективности кода (утечки памяти, ненужные строки, лишние шаги)")
     err = res.get("error")
     if err is None:
-        print(res.get("message", "Ответ принят."))
+        status_val = (res.get("parsed") or {}).get("status")
+        head = "Результаты анализа эффективности кода" + (" — статус: " + str(status_val) if status_val else "")
+        print("=" * len(head))
+        print(head)
+        print("=" * len(head))
+        msg = (res.get("message") or "").strip()
+        if msg:
+            print(msg[:2400])
         hint = (res.get("parsed") or {}).get("hint")
         if hint:
-            print("Подсказка (из ответа): " + str(hint)[:2000])
+            print("Предложения по улучшению кода:")
+            print(str(hint)[:2400])
+        else:
+            print("Рекомендаций по улучшению нет (модель не вернула подсказку).")
+        try:
+            new_code = input("Введите изменённый код решения задачи (Enter — оставить текущий): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            new_code = ""
+        if new_code:
+            input_code(state, code_text=new_code)
+            print("Код принят. Пункт 3 — компиляция, пункт 4 — тесты.")
+            try:
+                do_compile(state)
+                tests, err_t = load_tests_for(state)
+                if not err_t and tests:
+                    exe = (state.get("compile_result") or {}).get("exe_path")
+                    if exe and os.path.isfile(exe):
+                        run_tests(state, exe, tests)
+            except Exception as exc:
+                print("Авто-проверка изменённого кода пропущена: " + str(exc))
         return
     if isinstance(err, ai_adapter.AiConfigError):
         print("Запрос не выполняется: " + res["message"])
