@@ -305,17 +305,25 @@ def validate_url_text(url):
 
 
 def _looks_like_placeholder(key):
-    """True, если «ключ» похож на placeholder/не-ключ (раздел 7): пустой,
-    «your api key here»-подобный, имя переменной окружения, имя файла, длина<16
-    или заведомо не-токен (содержит пробелы/кавычки/русские буквы). Не печатаем."""
+    """True только для ОЧЕВИДНЫХ placeholder/не-ключ (раздел 7): пустое,
+    точное совпадение с известными заглушками («your api key», <key>, example,
+    test-key, «api key», «ключ» и т.п.), обрывки (длина < 8) или загрязнение
+    ввода (пробелы/кавычки/контрольные символы внутри). Реальный введённый
+    пользователем ключ НЕ отвергаем по длине/алфавиту/префиксу — решение об
+    авторизации принимает сервер (401/403), а не клиент по догадке.
+    Значение никогда не печатаем."""
     k = (key or "").strip()
-    if not k or len(k) < 16:
+    if not k:
         return True
-    if k.lower().startswith(("your ", "your api", "example", "sk-example", "<key>", "api key", "key")):
+    if len(k) < 8:
         return True
-    if any(ch in k for ch in (' ', '"', "'", "\n", "\t")):
+    low = k.lower()
+    if low in ("your api key", "your api key here", "your key", "your token",
+               "example", "sk-example", "<key>", "api key", "apikey", "key",
+               "test-key", "test", "token", "secret", "your-secret-key",
+               "placeholder", "введите ключ", "ключ", "your apikey"):
         return True
-    if k.isascii() is False and any(ord(ch) > 127 for ch in k):
+    if any(ch in k for ch in (' ', '"', "'", "\n", "\t", "\r")):
         return True
     return False
 

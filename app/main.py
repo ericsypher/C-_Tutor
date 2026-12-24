@@ -441,7 +441,7 @@ def do_check_connection(state):
                    else "Ошибка авторизации (HTTP 401): проверьте форму заголовка/ключ."))
             print("Ключ: " + mask_key(st.get("api_key")) + " (не печатается далее).")
             print("Форма авторизации по умолчанию «Authorization: Bearer <key>»; Api-Key-форма даёт 401.")
-            print("Если ключ — placeholder/короче 16/отозван: введите реальный (пункт 7-1 или файл 7-7).")
+            print("Если ключ отозван/не для этого проекта: введите реальный (пункт 7-1 или файл 7-7).")
         elif sc == "429":
             print("Лимит запросов (HTTP 429): повторите позже.")
         elif sc.startswith("5"):
@@ -449,7 +449,7 @@ def do_check_connection(state):
         elif not sc:
             print("Сеть/ответ не дошли: проверьте соединение; битый ответ сохранён во временный файл.")
         return
-    print("Подключение не настроено: " + cfg_msg)
+    print(cfg_msg)
     print("Ключ: " + mask_key(st.get("api_key")))
 
 
