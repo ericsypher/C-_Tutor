@@ -318,85 +318,71 @@ def do_settings(state):
         ai_adapter.ensure_contract_file()
     except Exception:
         pass
-    print("Настройка подключения к ИИ (7). Ключ: память процесса, файл контракта — без ключа.")
+    print("Настройка подключения к ИИ (7).")
     while True:
-        print("Настройка подключения к ИИ:")
-        print("Провайдер: " + st["provider"])
-        print_sep()
-        print("  1 — ввести API-ключ (ввод скрытый, в память; в файлы/логи не пишется)")
-        print("  2 — название модели (ручное поле; список не подтверждён документацией)")
-        print("  3 — базовый URL (http(s)://...; из официальной документации провайдера)")
-        print("  4 — шаблон авторизации (строки «Заголовок: значение», <key>=ключ в памяти;")
-        print("      пример: Authorization: Bearer <key> — ПРИМЕР, не факт про Cloud.ru)")
-        print("  5 — показать текущие настройки (ключ не выводится)")
-        print("  6 — проверить подключение (реальный запрос — только если введён URL)")
-        print("  7 — загрузить настройки из JSON-файла (base_url/model/auth_template/chat_path/max_tokens;")
-        print("      api_key из файла берётся только в память процесса, в файл контракта не пишется)")
-        print("  0 — назад в главное меню")
-        print_blank()
-        choice = input("Выберите пункт (0-7): ").strip()
+        print("  1 — ввести ключ")
+        print("  2 — модель")
+        print("  3 — базовый URL")
+        print("  4 — шаблон авторизации")
+        print("  5 — показать настройки")
+        print("  6 — проверить подключение")
+        print("  7 — загрузить из файла")
+        print("  0 — назад")
+        choice = input("Выберите пункт: ").strip()
         if choice == "1":
             try:
-                key = getpass.getpass("API-ключ (ввод не отображается; Enter — отмена): ")
+                key = getpass.getpass("API-ключ (Enter — отмена): ")
             except (EOFError, KeyboardInterrupt):
                 print("Ввод отменён.")
                 continue
             key = (key or "").strip()
             if not key:
-                print("Ключ не изменён (пусто).")
+                print("Ключ не изменён.")
             else:
                 st["api_key"] = key
-                print("Ключ сохранён в памяти процесса. В файлы, логи и сборку не записывается,")
-                print("в сообщениях не выводится, дочерним процессам не передаётся.")
+                print("Ключ сохранён.")
         elif choice == "2":
-            model = input("Название модели (вручную подтверждённое; Enter — не менять): ").strip()
+            model = input("Название модели (Enter — не менять): ").strip()
             if model:
                 st["model"] = model
                 print("Модель сохранена: " + model)
                 try:
                     ai_adapter.save_contract(st)
-                    print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
                 except Exception:
                     pass
             else:
                 print("Модель не изменена.")
         elif choice == "3":
-            url = input("Базовый URL (http(s)://...; Enter — не менять): ").strip()
+            url = input("Базовый URL (Enter — не менять): ").strip()
             if url:
                 ok, msg = ai_adapter.validate_url_text(url)
-                print(msg)
                 if ok:
                     st["base_url"] = url
                     try:
                         ai_adapter.save_contract(st)
-                        print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
                     except Exception:
                         pass
+                    print("Базовый URL сохранён: " + url)
+                else:
+                    print(msg)
             else:
                 print("Базовый URL не изменён.")
         elif choice == "4":
-            print("Строки заголовков авторизации, по одной на строку; <key> подставится из ключа в памяти.")
-            print("Пример (НЕ подтверждён как формат Cloud.ru): Authorization: Bearer <key>")
-            tpl = input("Шаблон (Enter — пусто, авторизации нет): ").strip()
+            tpl = input("Шаблон «Заголовок: значение», <key>=память (Enter — пусто): ").strip()
             st["auth_template"] = tpl
-            print("Шаблон авторизации сохранён в памяти процесса (в файлы/логи не пишется).")
+            print("Шаблон авторизации сохранён.")
             try:
                 ai_adapter.save_contract(st)
-                print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
             except Exception:
                 pass
         elif choice == "5":
-            print("Провайдер: " + st["provider"])
             print("Базовый URL: " + (st["base_url"] or "(не задан)"))
             print("Модель: " + (st["model"] or "(не задана)"))
-            print("Шаблон авторизации: " + (st["auth_template"] or "(пусто — авторизации нет)"))
+            print("Шаблон авторизации: " + (st["auth_template"] or "(пусто)"))
             print("Ключ: " + mask_key(st.get("api_key")))
         elif choice == "6":
             do_check_connection(state)
         elif choice == "7":
-            print("JSON-файл настроек: объект с полями base_url, model, auth_template,")
-            print("chat_path, max_tokens и (необязательно) api_key — ключ берётся только")
-            print("в память процесса; в файл контракта и в сообщения не попадает.")
             raw = input("Путь к JSON-файлу (Enter — отмена): ").strip().strip('"').strip("'")
             if not raw:
                 print("Загрузка отменена.")
@@ -410,7 +396,6 @@ def do_settings(state):
                     st[k] = v
                 try:
                     ai_adapter.save_contract(st)
-                    print("(не-секретный контракт (без ключа) — %APPDATA%\\cpp_tutor\\ai_contract.json)")
                 except Exception:
                     pass
         elif choice in ("0", ""):
@@ -601,8 +586,7 @@ def read_text(path):
 def do_choose_task(state):
     """Пункт 8 — выбрать задачу 01-10 из готовых (условие + 50 тестов + эталон)."""
     avail = available_tasks()
-    print("Доступные задачи (условие + 50 открытых тестов + эталон есть):")
-    print_sep()
+    print("Доступные задачи:")
     for nn in avail:
         mark = " (текущая)" if nn == state.get("task") else ""
         print("  %s — %s%s" % (nn, task_label(nn), mark))
@@ -886,12 +870,9 @@ def do_load_example(state):
     3 — свой файл .cpp.
     Возвращает True, если код сохранён.
     """
-    print("Примеры решений:")
-    print_sep()
-    print("  1 — эталон задачи 01 (SPAI/references/et_01.cpp, если есть на этой машине);")
-    print("  2 — ошибочный пример (всегда выводит 0.00) — «ошибка -> подсказка»;")
-    print("  3 — свой файл .cpp.")
-    print_blank()
+    print("  1 — эталон задачи 01")
+    print("  2 — ошибочный пример")
+    print("  3 — свой файл .cpp")
     choice = input("Выберите пример (1-3): ").strip()
     if choice == "1":
         paths = task_paths(state)
@@ -908,23 +889,23 @@ def do_load_example(state):
         return input_code(state, code_text=DEMO_WRONG_CODE)
     if choice == "3":
         return input_code(state, from_file="2")
-    print("Неверный выбор. Введите 1-3.")
+    print("Неверный выбор.")
     return False
 
 
 def menu(state):
     nn = state.get("task") or DEMO_TASK
     print(TITLE)
-    print("Текущая задача: %s — %s (пункт 8 — выбрать задачу)" % (nn, task_label(nn)))
+    print("Текущая задача: %s — %s." % (nn, task_label(nn)))
     print_sep()
-    print("1 — показать условие задачи (%s)" % nn)
-    print("2 — ввести код (вставка или .cpp файл)")
-    print("3 — скомпилировать код (g++, отдельная временная папка)")
-    print("4 — прогнать открытые тесты задачи %s (50 шт.)" % nn)
-    print("5 — вставить пример решения (эталон текущей задачи / ошибочный пример / из файла)")
-    print("6 — ИИ-наставник: анализ кода на утечки памяти, ненужные строки, лишние шаги")
-    print("7 — настройка подключения к ИИ (ключ, модель — диалог в терминале)")
-    print("8 — выбрать задачу (01-10, только те, у кого есть условие/тесты/эталон)")
+    print("1 — условие задачи")
+    print("2 — ввести код")
+    print("3 — скомпилировать")
+    print("4 — прогнать тесты")
+    print("5 — вставить пример")
+    print("6 — анализ кода (ИИ-наставник)")
+    print("7 — подключение к ИИ")
+    print("8 — выбрать задачу")
     print("0 — выход")
     print_blank()
 
