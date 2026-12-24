@@ -318,6 +318,7 @@ def do_settings(state):
         ai_adapter.ensure_contract_file()
     except Exception:
         pass
+    ai_adapter.fill_defaults(st)
     print("Настройка подключения к ИИ (7).")
     while True:
         print("  1 — ввести ключ")
@@ -336,6 +337,7 @@ def do_settings(state):
                 print("Ввод отменён.")
                 continue
             key = (key or "").strip()
+            key = key.translate({ord("\r"): None, ord("\n"): None, ord("\t"): None}).strip().strip('"').strip("'")
             if not key:
                 print("Ключ не изменён.")
             else:
@@ -416,6 +418,7 @@ def do_check_connection(state):
     не хватает (значения по умолчанию подсказываются из документации).
     """
     st = state.get("settings") or {}
+    ai_adapter.fill_defaults(st)
     ok_cfg, cfg_msg = ai_adapter.validate_settings(st)
     if ok_cfg:
         transport = ai_adapter.make_http_transport(st)
@@ -499,6 +502,7 @@ def do_ai(state):
     """
     settings = state.get("settings") or {"provider": PROVIDER_INFO,
                                          "base_url": "", "auth_template": "", "model": "", "api_key": None}
+    ai_adapter.fill_defaults(settings)
     code = state.get("code") or ""
     compile_res = state.get("compile_result") or {}
     tests_summary = []

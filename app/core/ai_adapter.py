@@ -58,6 +58,78 @@ def documented_models_text():
     return ", ".join(DOCUMENTED_DEFAULTS["models_doc"])
 
 
+def _clean_key(key):
+    """Очистить ключ от загрязнения ввода (CR/LF/tab/кавычки по краям) — память
+    процесса; значение не печатается. Пустую строку возвращает пустой."""
+    k = (key or "")
+    return k.strip().strip('"').strip("'").translate({ord("\r"): None, ord("\n"): None, ord("\t"): None}).strip()
+
+
+def _refresh_model(model):
+    """Обновить устаревшие id моделей до рабочего дефолта сессии; пустое →
+    документированный дефолт. Легаси-список из истории (не печатается)."""
+    m = (model or "").strip()
+    if not m:
+        return DOCUMENTED_DEFAULTS["model"]
+    low = m.lower()
+    legacy = ("ai-sage/gigachat3.5-432b-a28b", "gigachat-4-708b-a41", "gigachat3.5-432b-a28b",
+              "gigachat-4-708b-a41")
+    if low in legacy:
+        return DOCUMENTED_DEFAULTS["model"]
+    return m
+
+
+def fill_defaults(settings):
+    """Заполнить пустые поля in-memory settings документированным контрактом
+    (PDF SPAI + рабочий id модели из opencode.json агента) и сохранённым
+    не-секретным контрактом из %APPDATA%/cpp_tutor/ai_contract.json
+    (base_url, model, auth_template, chat_path, max_tokens). Ключ НЕ трогаем
+    (только память процесса) и НЕ пишем. Возвращает тот же dict (изменённый).
+
+    Зачем: пункт 7 инициализирует state.settings с пустым auth_template "";
+    без заполнения пункта 7-6/6 в памяти нет заголовка Authorization → сервер
+    отвечал бы 403 даже с валидным ключом. После fill_defaults заголовок
+    «Authorization: Bearer <key>» синтезируется всегда, когда ключ непустой
+    (см. http_post._auth_headers fallback).
+    """
+    st = settings or {}
+    saved = {}
+    try:
+        cpath = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
+                             "cpp_tutor", "ai_contract.json")
+        if os.path.exists(cpath):
+            with open(cpath, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+    except Exception:
+        saved = {}
+
+    def _pick(field):
+        v = (st.get(field) or "").strip()
+        if v:
+            return v
+        s = (saved.get(field) or "").strip()
+        if s:
+            return s
+        return (DOCUMENTED_DEFAULTS.get(field) or "").strip()
+
+    st.setdefault("base_url", "")
+    st.setdefault("model", "")
+    st.setdefault("auth_template", "")
+    st.setdefault("chat_path", "")
+    if not (st.get("base_url") or "").strip():
+        st["base_url"] = _pick("base_url")
+    if not (st.get("model") or "").strip():
+        st["model"] = _refresh_model(_pick("model"))
+    if not (st.get("auth_template") or "").strip():
+        st["auth_template"] = _pick("auth_template") or DOCUMENTED_DEFAULTS["auth_template"]
+    if not (st.get("chat_path") or "").strip():
+        st["chat_path"] = _pick("chat_path")
+    mt = st.get("max_tokens")
+    if not mt:
+        st["max_tokens"] = DOCUMENTED_DEFAULTS["max_tokens"]
+    return st
+
+
 # --- персистентность НЕсекретного контракта (ключ НИКОГДА не пишется) ---------
 # Файл: %APPDATA%\cpp_tutor\ai_contract.json — ВНЕ repo/dist/проекта, только
 # базовые URL/модель/шаблон авторизации (публичные значения из документации).
@@ -278,7 +350,7 @@ def load_settings_json(path, base_dir=None):
                     if key:
                         break
     if isinstance(key, str) and key.strip():
-        mem_key = key.strip()  # только память процесса; в контракт/файл/вывод не идёт
+        mem_key = _clean_key(key.strip())  # только память процесса; в контракт/файл/вывод не идёт
     msg_parts = []
     burl = patch.get("base_url", "")
     if burl and not (burl.startswith("http://") or burl.startswith("https://")):

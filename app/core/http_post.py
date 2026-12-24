@@ -36,26 +36,41 @@ DOCUMENTED_AUTH_TEMPLATE = "Authorization: Bearer <key>"
 CHAT_COMPLETIONS_PATH = "/chat/completions"
 
 
-def _auth_headers(settings):
-    """Строки авторизации из auth_template (пункт 7 меню).
+def _clean_key(key):
+    """Убрать из ключа загрязнение ввода (CR/LF/tab/пробелы по краям), которое
+    при подстановке в заголовок даёт «Bearer <key>\\r» и сервер отвечает 403.
+    Ключ не печатается. Возвращает очищенную строку (пустую, если пусто)."""
+    k = (key or "")
+    k = k.strip().strip('"').strip("'")
+    k = k.translate({ord("\r"): None, ord("\n"): None, ord("\t"): None})
+    return k.strip()
 
-    Пусто по умолчанию — формат не выдумывается. <key> заменяется значением
-    ключа из памяти процесса (в файлы/логи не пишется). Несколько строк через
-    \n. Возвращает dict заголовков для urllib (или пустой dict).
+
+def _auth_headers(settings):
+    """Строки авторизации из auth_template (пункт 7 меню), с запасным вариантом.
+
+    Пусто по умолчанию не отдаётся: если ключ в памяти есть, а заголовок
+    авторизации auth_template не дал (пустой/потерянный шаблон в памяти),
+    синтезируется документированный формат из cURL PDF «Authorization: Bearer
+    <key>» — иначе сервер отвечает 403 даже с верным ключом. <key> заменяется
+    из памяти процесса (в файлы/логи не пишется); ключ и итоговое значение
+    очищаются от контрольных символов (вызывало 403 как «Bearer <key>\\r»).
     """
     tpl = (settings.get("auth_template") or "").strip()
+    key = _clean_key(settings.get("api_key"))
     headers = {}
-    if not tpl:
-        return headers
-    key = settings.get("api_key") or ""
-    for line in tpl.splitlines():
-        if ":" not in line:
-            continue
-        name, _, value = line.partition(":")
-        name = name.strip()
-        value = value.strip().replace("<key>", key if key else "")
-        if name:
-            headers[name] = value
+    if tpl:
+        for line in tpl.splitlines():
+            if ":" not in line:
+                continue
+            name, _, value = line.partition(":")
+            name = name.strip()
+            value = _clean_key(value.strip().replace("<key>", key if key else ""))
+            if name:
+                headers[name] = value
+    has_auth = any(n.lower() == "authorization" for n in headers)
+    if not has_auth and key:
+        headers["Authorization"] = "Bearer " + key
     return headers
 
 
