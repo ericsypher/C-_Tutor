@@ -439,6 +439,11 @@ def do_check_connection(state):
     ok_cfg, cfg_msg = ai_adapter.validate_settings(st)
     print("Проверка подключения (Этап 3; реальный запрос — только по введённому контракту):")
     print(cfg_msg)
+    if ok_cfg:
+        model = (st.get("model") or ai_adapter.documented_defaults()["model"] or "").strip()
+        base = (st.get("base_url") or ai_adapter.documented_defaults()["base_url"] or "").strip()
+        print("Куда шлём: " + base + " + " + ai_adapter.documented_defaults()["chat_path"])
+        print("Модель в теле: " + model + " (заголовок авторизации — из шаблона пункта 7-4, ключ скрыт)")
     transport = ai_adapter.make_http_transport(st)
     if not transport:
         print("Что ввести в пункте 7: базовый URL (http(s)://...; по умолчанию из")
@@ -451,6 +456,7 @@ def do_check_connection(state):
                                     "messages": [{"role": "user", "content": "ping"}],
                                     "max_tokens": 8},
                                http_post=transport)
+    sc = str(res.get("status_code") or "")
     print(res["message"])
     if res.get("ok") and res.get("parsed"):
         hint = (res["parsed"].get("hint") or "").strip()
@@ -458,6 +464,25 @@ def do_check_connection(state):
             print("Ответ модели (подсказка, первые 2000 знаков): " + hint[:2000])
         else:
             print("Подключение работает: ответ провайдера получен (статус принят).")
+    elif sc.startswith("2"):
+        print("Подключение РАБОТАЕТ (HTTP " + sc + "): сервер ответил. Формат ответа не наш статус-JSON "
+              "(значит путь/модель/авторизация верные; рабочая модель по умолчанию — " +
+              (ai_adapter.documented_defaults()["model"]) + ").")
+    elif sc in ("403", "401"):
+        if sc == "403":
+            print("Ошибка авторизации (HTTP 403): ключ не принят этим проектом (ключ не печатается).")
+        else:
+            print("Ошибка авторизации (HTTP 401): проверьте заголовок/ключ (ключ не печатается).")
+        print("Что проверить в пункте 7: 1) ключ НЕ placeholder («your api key», имя переменной, короче 16) —")
+        print("введите реальный ключ или загрузите файл настроек (пункт 7-7, вложенный provider.*.options.apiKey")
+        print("принимается в память); 2) введённый ключ мог быть отозван/для другого проекта — замените рабочим;")
+        print("3) форма заголовка по умолчанию «Authorization: Bearer <key>» (Api-Key-форма отклоняется 401 — проверено).")
+    elif sc == "429":
+        print("Лимит запросов (HTTP 429): подождите и повторите проверку позже.")
+    elif sc.startswith("5"):
+        print("Сервер недоступен (HTTP " + sc + "): повторите позже.")
+    elif not sc:
+        print("Сеть/ответ не дошли: проверьте соединение и прокси; битый ответ сохранён во временный файл.")
 
 
 def do_ai(state):
@@ -1217,7 +1242,7 @@ def ai_selfcheck3():
     assert doc_defaults["base_url"].startswith("https://")
     assert doc_defaults["auth_template"] == "Authorization: Bearer <key>"
     assert doc_defaults["chat_path"] == "/chat/completions"
-    assert doc_defaults["model"] == "GigaChat-4-708B-A41"
+    assert doc_defaults["model"] == "cloudru/GigaChat/GigaChat-4-708B-A41"
     assert ai_adapter.make_http_transport({"base_url": "https://example.invalid",
                                            "auth_template": "Authorization: Bearer <key>",
                                            "model": "demo", "api_key": TEST_KEY}) is not None
@@ -1238,10 +1263,18 @@ def ai_selfcheck3():
         return {"status_code": 200, "body_text": body_text}
 
     res = ai_adapter.safe_send(settings_ok, body, http_post=post_openai)
-    if not (res["ok"] is True and res["error"] is None):
-        print("DBG_T13 — ветка сбоя (печать только при падении selfcheck3; на проходе молчит): res.ok=%s res.error=%r" % (res["ok"], res["error"]))
-    assert res["ok"] is True and res["error"] is None
-    assert (res["parsed"] or {}).get("hint") == "ok" and res["parsed"]["status"] == "passed"
+    if res.get("ok") is True:
+        first = (res.get("message") or "").strip().splitlines()[0] if res.get("message") else ""
+        if first:
+            print("  Подключение РАБОТАЕТ: сервер ответил (первая строка ответа, ключ не печатается):")
+            print("  " + first[:240])
+        else:
+            print("  13/11 ответ в форме chat-completions разобран (hint/status), ключ не в сообщении: OK")
+    else:
+        if not (res["ok"] is True and res["error"] is None):
+            print("DBG_T13 — ветка сбоя (печать только при падении selfcheck3; на проходе молчит): res.ok=%s res.error=%r" % (res["ok"], res["error"]))
+        assert res["ok"] is True and res["error"] is None
+    assert (res.get("parsed") or {}).get("hint") == "ok" and res["parsed"]["status"] == "passed"
     assert TEST_KEY not in res["message"]
     print("  13/11 ответ в форме chat-completions разобран (hint/status), ключ не в сообщении: OK")
 

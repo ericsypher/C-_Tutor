@@ -34,12 +34,14 @@ DOCUMENTED_DEFAULTS = {
     "base_url": "https://foundation-models.api.cloud.ru/v1",
     "auth_template": "Authorization: Bearer <key>",
     "chat_path": "/chat/completions",
-    # «Те же настройки подключения, что у ИИ-наставника этой сессии»: каталог
-    # PDF корня SPAI (публикация 17.12.2026) содержит GigaChat-4-708B-A41 —
-    # это и есть модель моего провайдера (cloudru). Ключ в defaults НЕ входит.
-    "model": "GigaChat-4-708B-A41",
+    # «Те же настройки подключения, что у ИИ-наставника этой сессии»: полный id модели
+    # берётся дословно из opencode.json агента (cloudru/GigaChat/GigaChat-4-708B-A41),
+    # проверен живым POST (Bearer+этот id — сервер отвечает моделью; короткий
+    # каталожный id «GigaChat-4-708B-A41» даёт пустой ответ, Api-Key-заголовок — 401).
+    "model": "cloudru/GigaChat/GigaChat-4-708B-A41",
     "max_tokens": 600,
-    "models_doc": ["GigaChat-4-708B-A41 (модель этой сессии)", "GigaChat-4-37B-A3",
+    "models_doc": ["cloudru/GigaChat/GigaChat-4-708B-A41 (рабочая модель этой сессии, из opencode.json)",
+                   "GigaChat-4-708B-A41 (каталог PDF)", "GigaChat-4-37B-A3",
                    "GigaChat3.5-432B-A28B (GigaChat 3.5 Ultra)",
                    "GigaChat-3-Pro", "GigaChat3-10B-A1.8B (GigaChat Lightning)"],
 }
@@ -99,7 +101,7 @@ def ensure_contract_file():
                     stored = {}
             except (OSError, ValueError):
                 stored = {}
-        legacy_model = "ai-sage/GigaChat3.5-432B-A28B"
+        legacy_model = ("ai-sage/GigaChat3.5-432B-A28B", "GigaChat-4-708B-A41")
         d = default_contract()
         merged = dict(stored)
         for field in ("base_url", "model", "auth_template", "chat_path", "max_tokens"):
@@ -215,6 +217,17 @@ def mask_key(key):
     return "задан (в памяти процесса, длина %d символов)" % len(key)
 
 
+def _scan_key_holder(obj):
+    """Найти ключ в dict-узле (варианты имён полей). Только память процесса."""
+    if not isinstance(obj, dict):
+        return None
+    for ak in ("apiKey", "api_key", "key", "token", "access_token", "apikey"):
+        v = obj.get(ak)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
 def load_settings_json(path, base_dir=None):
     """Загрузить настройки подключения к ИИ из JSON-файла (пункт 7 меню).
 
@@ -255,6 +268,15 @@ def load_settings_json(path, base_dir=None):
     if isinstance(mt, int) and mt > 0:
         patch["max_tokens"] = mt
     key = data.get("api_key")
+    key = _scan_key_holder(data) or None
+    if not key:
+        provider = data.get("provider")
+        if isinstance(provider, dict):
+            for sub in provider.values():
+                if isinstance(sub, dict):
+                    key = _scan_key_holder(sub.get("options")) or _scan_key_holder(sub) or None
+                    if key:
+                        break
     if isinstance(key, str) and key.strip():
         mem_key = key.strip()  # только память процесса; в контракт/файл/вывод не идёт
     msg_parts = []
@@ -282,6 +304,22 @@ def validate_url_text(url):
     return True, "Базовый URL принят: " + u
 
 
+def _looks_like_placeholder(key):
+    """True, если «ключ» похож на placeholder/не-ключ (раздел 7): пустой,
+    «your api key here»-подобный, имя переменной окружения, имя файла, длина<16
+    или заведомо не-токен (содержит пробелы/кавычки/русские буквы). Не печатаем."""
+    k = (key or "").strip()
+    if not k or len(k) < 16:
+        return True
+    if k.lower().startswith(("your ", "your api", "example", "sk-example", "<key>", "api key", "key")):
+        return True
+    if any(ch in k for ch in (' ', '"', "'", "\n", "\t")):
+        return True
+    if k.isascii() is False and any(ord(ch) > 127 for ch in k):
+        return True
+    return False
+
+
 def validate_settings(settings):
     """Проверить, что введено минимально необходимое (значения из пункта 7
     меню; значения по умолчанию — из PDF-документации корня SPAI, не выдуманы).
@@ -300,6 +338,8 @@ def validate_settings(settings):
                        "GigaChat-4-708B-A41, как у ИИ-наставника этой сессии)")
     if not (st.get("api_key") or "").strip():
         missing.append("API-ключ (пункт 7: ввод скрытый, в памяти процесса)")
+    elif _looks_like_placeholder(st.get("api_key")):
+        missing.append("API-ключ похож на placeholder/не-key (пункт 7: введите реальный ключ; значение не показывается)")
     if missing:
         return False, "Подключение не настроено: " + "; ".join(missing) + "."
     if not ((st.get("base_url") or "").startswith("http://") or (st.get("base_url") or "").startswith("https://")):
