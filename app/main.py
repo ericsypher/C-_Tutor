@@ -385,11 +385,33 @@ def do_settings(state):
         elif choice == "6":
             do_check_connection(state)
         elif choice == "7":
-            raw = input("Путь к JSON-файлу (Enter — отмена): ").strip().strip('"').strip("'")
-            if not raw:
+            sub = input("Загрузка настроек: 1 — путь к JSON-файлу, 2 — вставить JSON текстом (Enter — отмена): ").strip()
+            if sub in ("0", ""):
                 print("Загрузка отменена.")
                 continue
-            ok, msg, patch, mem_key = ai_adapter.load_settings_json(raw)
+            if sub == "2":
+                print("Вставьте JSON (пустая строка — конец ввода):")
+                text_lines = []
+                try:
+                    while True:
+                        ln = input().rstrip("\r")
+                        if not ln.strip():
+                            break
+                        text_lines.append(ln)
+                except (EOFError, KeyboardInterrupt):
+                    print("Ввод отменён.")
+                    continue
+                raw = "\n".join(text_lines).strip()
+                if not raw:
+                    print("Загрузка отменена (пусто).")
+                    continue
+                ok, msg, patch, mem_key = ai_adapter.load_settings_json_text(raw)
+            else:
+                raw = input("Путь к JSON-файлу (Enter — отмена): ").strip().strip('"').strip("'")
+                if not raw:
+                    print("Загрузка отменена.")
+                    continue
+                ok, msg, patch, mem_key = ai_adapter.load_settings_json(raw)
             print(msg)
             if mem_key:
                 st["api_key"] = mem_key

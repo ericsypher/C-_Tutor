@@ -300,6 +300,51 @@ def _scan_key_holder(obj):
     return None
 
 
+def _apply_json_data(data, source_label):
+    """Применить распарсенный объект настроек (из файла ИЛИ вставленного текста)
+    к контракту: не-секретные поля base_url/model/auth_template/chat_path/
+    max_tokens → patch (пишутся в файл-контракт), api_key (в т.ч. вложенный
+    provider.*.options.apiKey/options.api_key и алианты token/key/access_token/
+    apikey/apiKey) → mem_key ТОЛЬКО в память процесса (в файл-контракт/вывод не
+    попадает — whitelist в save_contract). data — уже dict. Значение ключа не
+    эхо в сообщениях (в JSON может лежать ключ). Возвращает (ok, msg, patch, mem_key).
+    """
+    patch = {}
+    mem_key = None
+    if not isinstance(data, dict):
+        return False, "JSON настроек должен быть объектом {...}, найдено: " + type(data).__name__, patch, mem_key
+    for field in ("base_url", "model", "auth_template", "chat_path"):
+        val = data.get(field)
+        if isinstance(val, str) and val.strip():
+            patch[field] = val.strip()
+    mt = data.get("max_tokens")
+    if isinstance(mt, int) and mt > 0:
+        patch["max_tokens"] = mt
+    key = data.get("api_key")
+    key = _scan_key_holder(data) or None
+    if not key:
+        provider = data.get("provider")
+        if isinstance(provider, dict):
+            for sub in provider.values():
+                if isinstance(sub, dict):
+                    key = _scan_key_holder(sub.get("options")) or _scan_key_holder(sub) or None
+                    if key:
+                        break
+    if isinstance(key, str) and key.strip():
+        mem_key = _clean_key(key.strip())  # только память процесса; в контракт/файл/вывод не идёт
+    msg_parts = []
+    burl = patch.get("base_url", "")
+    if burl and not (burl.startswith("http://") or burl.startswith("https://")):
+        msg_parts.append("base_url не http(s) — проверьте формат (из документации провайдера).")
+    loaded = [k for k in ("base_url", "model", "auth_template", "chat_path", "max_tokens") if k in patch]
+    if mem_key:
+        msg_parts.append("ключ из JSON принят в память процесса (в файлы/контракт не пишется, в сообщениях не виден).")
+    if not loaded and not mem_key:
+        return False, "JSON не содержит ни одного известного поля (base_url/model/auth_template/chat_path/max_tokens/api_key).", patch, mem_key
+    msg_parts.insert(0, "Настройки загружены из " + source_label + " (поля: " + ", ".join(loaded or ["—"]) + ").")
+    return True, " ".join(msg_parts), patch, mem_key
+
+
 def load_settings_json(path, base_dir=None):
     """Загрузить настройки подключения к ИИ из JSON-файла (пункт 7 меню).
 
@@ -330,38 +375,26 @@ def load_settings_json(path, base_dir=None):
     except (OSError, ValueError) as exc:
         return False, "Файл не является валидным JSON (содержимое не показывается — " \
                       "там может быть ключ): " + type(exc).__name__, patch, mem_key
-    if not isinstance(data, dict):
-        return False, "JSON-файл настроек должен быть объектом {...}, найдено: " + type(data).__name__, patch, mem_key
-    for field in ("base_url", "model", "auth_template", "chat_path"):
-        val = data.get(field)
-        if isinstance(val, str) and val.strip():
-            patch[field] = val.strip()
-    mt = data.get("max_tokens")
-    if isinstance(mt, int) and mt > 0:
-        patch["max_tokens"] = mt
-    key = data.get("api_key")
-    key = _scan_key_holder(data) or None
-    if not key:
-        provider = data.get("provider")
-        if isinstance(provider, dict):
-            for sub in provider.values():
-                if isinstance(sub, dict):
-                    key = _scan_key_holder(sub.get("options")) or _scan_key_holder(sub) or None
-                    if key:
-                        break
-    if isinstance(key, str) and key.strip():
-        mem_key = _clean_key(key.strip())  # только память процесса; в контракт/файл/вывод не идёт
-    msg_parts = []
-    burl = patch.get("base_url", "")
-    if burl and not (burl.startswith("http://") or burl.startswith("https://")):
-        msg_parts.append("base_url не http(s) — проверьте формат (из документации провайдера).")
-    loaded = [k for k in ("base_url", "model", "auth_template", "chat_path", "max_tokens") if k in patch]
-    if mem_key:
-        msg_parts.append("ключ из файла принят в память процесса (в файлы/контракт не пишется, в сообщениях не виден).")
-    if not loaded and not mem_key:
-        return False, "JSON-файл не содержит ни одного известного поля (base_url/model/auth_template/chat_path/max_tokens/api_key).", patch, mem_key
-    msg_parts.insert(0, "Настройки загружены из файла: " + str(p) + " (поля: " + ", ".join(loaded or ["—"]) + ").")
-    return True, " ".join(msg_parts), patch, mem_key
+    return _apply_json_data(data, "файла: " + str(p))
+
+
+def load_settings_json_text(text, base_dir=None):
+    """Загрузить настройки подключения к ИИ из ВСТАВЛЕННОГО JSON-текста
+    (пункт 7 меню, «вставить JSON»; текст, не путь). Те же правила, что у
+    load_settings_json: не-секретные поля → patch (файл-контракт), api_key
+    (плоский и вложенный provider.*.options.apiKey) → только в память процесса,
+    содержимое не эхо в сообщениях (в нём может быть ключ), пустое/не-JSON/не
+    dict → понятное сообщение без падения. base_dir не используется (текст)."""
+    patch = {}
+    mem_key = None
+    if not isinstance(text, str) or not text.strip():
+        return False, "Вставлен пустой текст — нечего загружать.", patch, mem_key
+    try:
+        data = json.loads(text.strip())
+    except (ValueError, TypeError) as exc:
+        return False, "Вставленный текст не является валидным JSON (содержимое не " \
+                      "показывается — там может быть ключ): " + type(exc).__name__, patch, mem_key
+    return _apply_json_data(data, "вставленного JSON-текста")
 
 
 def validate_url_text(url):
