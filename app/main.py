@@ -485,6 +485,37 @@ def do_check_connection(state):
         print("Сеть/ответ не дошли: проверьте соединение и прокси; битый ответ сохранён во временный файл.")
 
 
+def _local_checks(code, compile_res, state):
+    """Локальные производные проверки для ИИ-наставника (пункта 6) — ЧЕСТНЫЕ
+    подсчёты вхождений в тексте кода (не диагноз; диагноз делает модель):
+    - new/new[] против delete/delete[] в тексте → кандидат на утечку памяти;
+    - for/while → контекст «лишних шагов в конструкциях»;
+    - пустые строки/дублирующиеся строки → «ненужные строки кода».
+    + строка пробника утечек MEMLEAK:N из последнего запуска студенческого exe
+    (если был). Ничего не запускаем заново.
+    """
+    c = code or ""
+    lines = [l for l in c.splitlines()]
+    counts = {"new_count": c.count("new ") + c.count("new["),
+              "delete_count": c.count("delete ") + c.count("delete["),
+              "for_loops": c.count("for "),
+              "while_loops": c.count("while "),
+              "empty_lines": sum(1 for l in lines if not l.strip()),
+              "duplicate_lines": sum(1 for i in range(1, len(lines))
+                                   if lines[i].strip() and lines[i].strip() == lines[i - 1].strip())}
+    mismatch = "ДА" if counts["new_count"] != counts["delete_count"] else "нет"
+    mem = state.get("last_memleak") if isinstance(state, dict) else None
+    probe = mem if isinstance(mem, str) and mem.startswith("MEMLEAK:") else None
+    if compile_res and isinstance(compile_res, dict):
+        for l in (compile_res.get("stderr") or "").splitlines():
+            if l.startswith("MEMLEAK:"):
+                probe = l
+                break
+    return {"text_counts": counts,
+            "new_vs_delete_mismatch": mismatch,
+            "memleak_probe": probe or ("не запускался/нет пробника" if not probe else probe)}
+
+
 def do_ai(state):
     """Пункт 6 — ИИ-наставник: обработка исключений Этапа 3; реальный запрос
     выполняется только по введённому контракту пункта 7 (документация есть:
@@ -505,14 +536,24 @@ def do_ai(state):
     tests_summary = []
     last = state.get("tests_last")
     if isinstance(last, dict):
-        tests_summary.append({"ok": int(last.get("ok", 0)), "total": int(last.get("total", 0))})
+        tests_summary.append({"ok": int(last.get("ok", 0)), "total": int(last.get("total", 0)),
+                              "memleak": last.get("memleak")})
     facts = ai_adapter.build_facts(read_text(task_paths(state)["md"]) or "", code,
-                                   compile_res, tests_summary)
+                                   compile_res, tests_summary,
+                                   _local_checks(code, compile_res, state))
     body = ai_adapter.build_request_body(settings, facts)
     transport = ai_adapter.make_http_transport(settings)
     res = ai_adapter.safe_send(settings, body, http_post=transport)
 
-    print("ИИ-наставник (Этап 3: обработка исключений; запрос не выполняется до документации):")
+    print("ИИ-наставник: анализ студенческого кода на стандартные ошибки — утечки памяти")
+    print("C++ (new/delete на каждой ветке, форма delete), ненужные строки (мёртвый код,")
+    print("неиспользуемые переменные/include, дубли проверок) и лишние шаги в конструкциях")
+    print("(повторный проход по коллекции, цикл вместо прямого обращения, лишние копии).")
+    base_m = (settings.get("base_url") or ai_adapter.documented_defaults()["base_url"] or "").strip()
+    model_m = (settings.get("model") or ai_adapter.documented_defaults()["model"] or "").strip()
+    key_m = settings.get("api_key")
+    print("Подключение наследуется из значений по умолчанию программы; введённый студентом")
+    print("ключ используется для запроса (в памяти процесса): база " + (base_m[:56] + "…" if len(base_m) > 58 else (base_m or "(не задан)")) + " | модель " + (model_m or "(не задана)") + " | ключ: " + mask_key(key_m))
     err = res.get("error")
     if err is None:
         print(res.get("message", "Ответ принят."))
@@ -792,7 +833,13 @@ def run_tests(state, exe_path, tests):
                   % (name, _short(input_text), _short(expected), _short(got)))
         if run["stderr"]:
             print("    stderr: " + _short(run["stderr"], 120))
+        mem_line = next((l for l in (run.get("stderr") or "").splitlines() if l.startswith("MEMLEAK:")), None)
+        if mem_line and isinstance(state, dict):
+            prev = state.get("last_memleak")
+            state["last_memleak"] = mem_line if (not prev or prev == "MEMLEAK:0") else prev
     print("Итог: %d из %d тестов." % (ok, total))
+    if isinstance(state, dict):
+        state["tests_last"] = {"ok": ok, "total": total, "memleak": state.get("last_memleak")}
     state["tests_last"] = {"ok": ok, "total": total}
     return ok, total
 
@@ -874,7 +921,7 @@ def menu(state):
     print("3 — скомпилировать код (g++, отдельная временная папка)")
     print("4 — прогнать открытые тесты задачи %s (50 шт.)" % nn)
     print("5 — вставить пример решения (эталон текущей задачи / ошибочный пример / из файла)")
-    print("6 — ИИ-наставник (обработка исключений Этапа 3; запрос — после документации)")
+    print("6 — ИИ-наставник: анализ кода на утечки памяти, ненужные строки, лишние шаги")
     print("7 — настройка подключения к ИИ (ключ, модель — диалог в терминале)")
     print("8 — выбрать задачу (01-10, только те, у кого есть условие/тесты/эталон)")
     print("0 — выход")
